@@ -1,10 +1,11 @@
 // Emberfall Tactics — Hold the Ashen Ford: a turn-based tactics game that runs entirely
 // offline in a desktop browser from the static files in game/ (no library, no network).
 // Five heroes of different classes hold a 12x9 isometric grid against waves of enemies,
-// where cover, height advantage and flanking all change the odds of every strike, the
-// enemy AI spends its turn pressuring whoever you leave exposed, a three-mission campaign
-// carries the squad from the ford to a final stand, and optional permadeath makes a fallen
-// hero stay fallen.
+// where cover, height advantage and flanking all change the odds of every strike, allies
+// beside a target join in with link attacks, a siege catapult telegraphs shell zones you
+// must dodge, wildfire spreads through the pines, the boss enrages at half HP, the enemy
+// AI pressures whoever you leave exposed, a three-mission campaign carries the squad from
+// the ford to a final stand, and optional permadeath makes a fallen hero stay fallen.
 // This file (Node 22, standard library only) is the hand-in step: it copies game/ and
 // screenshots/ beside it to /output and writes /output/dossier.json for the judge,
 // using the vendored make.fun library.

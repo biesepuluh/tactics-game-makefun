@@ -34,6 +34,16 @@ node serve.ts   # then open http://localhost:8080
   gold ★ tile is the mission objective.
 - **Flanking:** an ally standing beside your target adds +15% hit and +2
   damage. The rogue's flanking hits crit for +6.
+- **✦ Link Attack (v2):** that flanking ally also joins the strike for bonus
+  damage (once per round per ally). The forecast shows the link partner and
+  the big **TOTAL DAMAGE** before you commit — positioning pays twice.
+- **⚠ Siege Catapult & 🔥 Wildfire (v2):** from round 2 the Ashen Court
+  telegraphs a cross of red ⚠ tiles around your most clustered hero; anyone
+  still standing there at end of your turn takes 6 damage (both sides!) and
+  the shells ignite wildfire. Fireballs ignite it too: burning ground deals
+  3/round, slows movement, and spreads through ember pines. Enemy AI flees
+  shell zones and flames. Gorvath **enrages below 50% HP** (Phase 2: +3 ATK,
+  harder slam).
 - **Abilities (Q):** Knight *Shield Bash* (stun), Archer *Overwatch* (shoots
   the first enemy that moves in range), Pyromancer *Fireball* (area blast
   that sets targets Burning), Cleric *Mend* (heal + shield), Rogue
@@ -75,18 +85,22 @@ node serve.ts   # then open http://localhost:8080
 - 5 hero classes with distinct weapons, abilities, portraits and names;
   5 enemy types including a healing shaman and a slam-attacking boss
 - Initiative (turn-order) strip, phase banners, battle log, unit cards,
-  attack forecasts, floating damage numbers, particles, screen shake
+  attack forecasts with link-attack totals, floating damage numbers,
+  particles, screen shake
+- ✦ Link attacks, ⚠ telegraphed siege-catapult zones, 🔥 spreading wildfire
+  terrain, and a boss Phase 2 enrage
 - Enemy AI that scores every reachable tile for damage, kills, cover,
-  height and objective pressure
+  height and objective pressure — and flees catapult zones and wildfire
 - XP / level-ups, between-mission perk draft, permadeath toggle, save/continue
 - Procedural WebAudio sound effects (no audio files), seeded RNG
   (`?seed=N`), screenshot scenes (`?shot=battle|campaign|enemy|victory`)
 
 ## Screenshots
 
-- `screenshots/01-battle.jpg` — holding the ford: move range, flank forecast
+- `screenshots/01-battle.jpg` — holding the ford: ✦ link-attack forecast,
+  ⚠ catapult telegraph, 🔥 wildfire
 - `screenshots/02-campaign.jpg` — campaign map and mission briefing
-- `screenshots/03-enemy.jpg` — enemy phase: Gorvath slams the line
+- `screenshots/03-enemy.jpg` — enemy phase: 💢 enraged Gorvath (Phase 2) slams the line
 - `screenshots/04-victory.jpg` — victory screen with campaign statistics
 
 ## Layout

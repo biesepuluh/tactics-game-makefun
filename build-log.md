@@ -29,6 +29,24 @@ libraries, fonts, images or network requests.
 - Procedural WebAudio SFX, particles, floating damage numbers, projectiles,
   screen shake, help overlay, pause, full keyboard controls.
 
+## v2 update (14 Dec 2026)
+
+Three new systems, all visible in the cover screenshot (`?shot=battle`):
+
+- **✦ Link Attack** — an ally beside the target joins the strike for bonus
+  damage (once per round per ally, both sides). Forecast panel shows the
+  link partner, gold/cyan link lines on the board, and TOTAL DAMAGE.
+- **⚠ Siege Catapult** — from round 2, a telegraphed cross of red ⚠ tiles
+  around the most clustered hero; 6 damage to anyone (either side) still
+  there at end of the player turn. Enemy AI scoring flees the zones.
+- **🔥 Wildfire** — catapult shells and fireballs ignite ground tiles:
+  3 damage/round to occupants, +2 movement cost to cross, spreads to
+  adjacent ember pines, burns out after 2 rounds. Hazard warning chip in HUD.
+- **💢 Boss Phase 2** — Gorvath enrages below 50% HP: +3 ATK, slam 4→7,
+  red aura + ENRAGED tag (shown in `?shot=enemy`).
+- Cover restaged: link forecast vs the Brute, catapult cross on Odile,
+  wildfire in the pines, arrow + fireball mid-flight, hazard log lines.
+
 ## Design decisions
 
 - Isometric over top-down: reads as "tactics game" instantly in the cover

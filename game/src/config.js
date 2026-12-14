@@ -63,23 +63,27 @@ export const MISSIONS = [
     id: 1, name: 'Mission I — Hold the Ashen Ford',
     brief: 'Ashen raiders are crossing the river to burn the mill villages. Seize the ford ' +
       'crossing (gold tile) and hold it: end two rounds with a hero standing on it. ' +
-      'Park an ally beside your target for a ✦ LINK ATTACK, break enemy 💔 MORALE until ' +
-      'they ROUT, and watch the east bank: 🚩 reinforcements are telegraphed a round ahead!',
+      'Chain consecutive hits for ⛓ CHAIN MOMENTUM, capture the two ⚑ WAR STANDARDS ' +
+      'for squad-wide buffs, park an ally beside your target for a ✦ LINK ATTACK, and ' +
+      'break enemy 💔 MORALE until they ROUT!',
     objective: 'Seize & hold the ford (2 rounds)', kind: 'capture', need: 2,
+    standards: [[4, 2], [7, 6]], // v4 war standards: end a move on one to capture it
     waves: [{ round: 4, foes: [['raider', 11, 3], ['hexer', 11, 6]] }],
     map: [
       '....f..w..h.', '.f....fw.f..', '...h..w...f.', '..f...w.h...', '.....bOb....',
       '.h...fw...f.', '....f.w..h..', '.f....w.f...', '...h..w....f',
     ],
     heroes: [[1, 4], [0, 3], [0, 5], [1, 6], [2, 3]],
-    foes: [['raider', 9, 3], ['raider', 10, 5], ['hexer', 11, 2], ['hexer', 11, 6], ['brute', 9, 4], ['shaman', 11, 4]],
+    foes: [['raider', 9, 3], ['raider', 10, 5], ['hexer', 11, 2], ['hexer', 11, 6], ['brute', 9, 4, 'elite'], ['shaman', 11, 4]],
   },
   {
     id: 2, name: 'Mission II — The Lantern Shrine',
     brief: 'The shrine lantern must burn until dawn. Survive 5 rounds and never let a raider ' +
-      'end a round on the shrine. Weather fronts roll in every two rounds — 🌧 ash rain ' +
-      'douses wildfire, 🌪 ember gales fan it — and 🚩 reinforcements arrive telegraphed.',
+      'end a round on the shrine. Hold both ⚑ WAR STANDARDS in the pines for +10% hit, ' +
+      'keep your ⛓ CHAIN alive with consecutive hits, and mind the weather fronts: ' +
+      '🌧 ash rain douses wildfire, 🌪 ember gales fan it.',
     objective: 'Defend the shrine for 5 rounds', kind: 'hold', need: 5,
+    standards: [[2, 4], [9, 4]],
     waves: [{ round: 3, foes: [['raider', 11, 0], ['raider', 0, 0]] },
       { round: 5, foes: [['brute', 11, 8], ['hexer', 0, 8]] }],
     map: [
@@ -87,21 +91,22 @@ export const MISSIONS = [
       '.....r......', '.h..f.f..h..', '..f.....f...', 'f...h...h..f',
     ],
     heroes: [[4, 4], [3, 3], [3, 5], [4, 5], [7, 3]],
-    foes: [['raider', 10, 1], ['raider', 10, 7], ['raider', 1, 0], ['hexer', 11, 4], ['hexer', 0, 8], ['brute', 9, 4], ['shaman', 11, 0]],
+    foes: [['raider', 10, 1], ['raider', 10, 7], ['raider', 1, 0], ['hexer', 11, 4], ['hexer', 0, 8], ['brute', 9, 4, 'elite'], ['shaman', 11, 0]],
   },
   {
     id: 3, name: 'Mission III — Gorvath, Ford-Breaker',
-    brief: 'Gorvath himself has come to smash the crossing. Bring him down. His slam shakes ' +
-      'every hero beside him, below half HP he ENRAGES (Phase 2: +3 ATK, harder slam), and ' +
-      'his warband keeps arriving. Rout his raiders, link-attack him, finish it fast!',
+    brief: 'Gorvath himself has come to smash the crossing. Bring him down. Below half HP he ' +
+      'ENRAGES (Phase 2), and below 25% HP 🌋 PHASE 3 cracks lava under your heroes and ' +
+      'summons an elite guard. Capture the ⚑ WAR STANDARDS, build a ⛓ CHAIN, finish fast!',
     objective: 'Defeat Gorvath, the Ford-Breaker', kind: 'boss', need: 1,
+    standards: [[4, 3], [8, 5]],
     waves: [{ round: 4, foes: [['raider', 11, 6], ['hexer', 11, 7]] }],
     map: [
       '..f..h...f..', '.h.......h..', '...f.r.r.f..', '..f.......f.', '.h...sOs..h.',
       '..f.......f.', '...f.r.r.f..', '.h.......h..', '..f..h...f..',
     ],
     heroes: [[1, 4], [0, 2], [0, 6], [1, 6], [2, 3]],
-    foes: [['boss', 9, 4], ['raider', 8, 2], ['raider', 8, 6], ['hexer', 11, 1], ['hexer', 11, 7], ['shaman', 10, 4], ['brute', 8, 4]],
+    foes: [['boss', 9, 4], ['raider', 8, 2], ['raider', 8, 6], ['hexer', 11, 1], ['hexer', 11, 7], ['shaman', 10, 4], ['brute', 8, 4, 'elite']],
   },
 ];
 

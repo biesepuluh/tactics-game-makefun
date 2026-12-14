@@ -1,6 +1,6 @@
 // Emberfall Tactics — all canvas drawing: isometric board, units, HUD, screens.
 import { W, H, MISSIONS, CLASSES } from './config.js';
-import { mission, terrain, tileChar, objectiveTile, moveRange, inRange, forecast, heroes, foes, ready, fireAt, moraleState } from './world.js';
+import { mission, terrain, tileChar, objectiveTile, moveRange, inRange, forecast, heroes, foes, ready, fireAt, moraleState, standardsHeld, lavaAt, chainBonus } from './world.js';
 import { dist, key } from './random.js';
 import { isMuted } from './audio.js';
 
@@ -188,6 +188,14 @@ function drawUnit(G, u) {
     c.beginPath(); c.moveTo(10, -54); c.quadraticCurveTo(20, -58, 19, -68); c.stroke();
     c.fillStyle = '#26262e'; c.fillRect(-6, -40, 13, 5);
   }
+  if (u.elite) { // v4 👑 elite variant: gold crown, +8 HP / +2 ATK / +1 DEF
+    c.fillStyle = '#f0c75e'; c.strokeStyle = '#a8843c'; c.lineWidth = 1.5;
+    c.beginPath();
+    c.moveTo(-11, -58); c.lineTo(-11, -70); c.lineTo(-5, -62); c.lineTo(0, -73);
+    c.lineTo(5, -62); c.lineTo(11, -70); c.lineTo(11, -58); c.closePath();
+    c.fill(); c.stroke();
+    c.fillStyle = '#e5534b'; c.beginPath(); c.arc(0, -62, 2.6, 0, 7); c.fill();
+  }
   c.restore();
   // HP bar + status icons + name
   const bw = 46 * s, bxr = bx - bw / 2, byr = y - 74 * s;
@@ -206,11 +214,24 @@ function drawUnit(G, u) {
     c.strokeStyle = `rgba(255,80,60,${0.65 + Math.sin(G.time * 7) * 0.3})`; c.lineWidth = 3.5;
     c.beginPath(); c.ellipse(bx, by - lift + 3, 38, 16, 0, 0, 7); c.stroke();
   }
+  if (u.phase3) { // v4 🌋 phase 3: molten double aura
+    c.strokeStyle = `rgba(255,140,40,${0.75 + Math.sin(G.time * 9) * 0.25})`; c.lineWidth = 4.5;
+    c.beginPath(); c.ellipse(bx, by - lift + 3, 46, 20, 0, 0, 7); c.stroke();
+  }
+  if (u.id === G.chain.carrierId && G.chain.count >= 1) { // v4 ⛓ marked carrier
+    c.strokeStyle = `rgba(255,217,122,${0.7 + Math.sin(G.time * 6) * 0.3})`; c.lineWidth = 3;
+    c.setLineDash([6, 4]);
+    c.beginPath(); c.ellipse(bx, by - lift + 3, 33, 14.5, 0, 0, 7); c.stroke();
+    c.setLineDash([]);
+  }
   const icons = [];
   if (ms === 'routing') icons.push(['🏃ROUTING', '#ff8a7a']);
   else if (ms === 'shaken') icons.push(['💔SHAKEN', '#ffb37a']);
   else if (ms === 'inspired') icons.push(['⭐INSPIRED', '#ffd97a']);
-  if (u.enraged) icons.push(['💢ENRAGED', '#ff6b5e']);
+  if (u.phase3) icons.push(['🌋PHASE 3', '#ff7a3c']);
+  else if (u.enraged) icons.push(['💢ENRAGED', '#ff6b5e']);
+  if (u.elite) icons.push(['👑ELITE', '#f0c75e']);
+  if (u.id === G.chain.carrierId && G.chain.count >= 1) icons.push([`⛓CHAIN x${G.chain.count}`, '#ffd97a']);
   if (u.burn > 0) icons.push(['🔥', '#f0a13c']);
   if (u.stun > 0) icons.push(['✦STUN', '#9ad1d4']);
   if (u.overwatch) icons.push(['◎WATCH', '#9ad1d4']);
@@ -366,6 +387,51 @@ function drawHighlights(G) {
 // v2 hazards: pulsing catapult telegraphs (⚠) and animated wildfire flames.
 // v3 adds 🚩 reinforcement gates: where next round's fresh foes will enter.
 function drawHazards(G) {
+  // v4 🌋 lava cracks: blackened diamond, glowing jagged fissures
+  for (const l of G.lavas) {
+    const [sx, sy] = iso(l.x, l.y), top = sy - terrain(G, l.x, l.y).height * 10;
+    diamond(sx, top, TW - 4, TH - 2);
+    c.fillStyle = 'rgba(40,18,14,0.82)'; c.fill();
+    c.strokeStyle = '#ff7a3c'; c.lineWidth = 2.5; c.stroke();
+    const glow = 0.65 + Math.sin(G.time * 5 + l.x * 2 + l.y) * 0.3;
+    c.strokeStyle = `rgba(255,${120 + (glow * 80) | 0},40,${glow})`; c.lineWidth = 3.5; c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(sx - 30, top + 4); c.lineTo(sx - 14, top - 3); c.lineTo(sx - 4, top + 6);
+    c.lineTo(sx + 10, top - 5); c.lineTo(sx + 28, top + 3);
+    c.moveTo(sx - 4, top + 6); c.lineTo(sx + 2, top + 14);
+    c.moveTo(sx + 10, top - 5); c.lineTo(sx + 16, top - 13);
+    c.stroke();
+    text('🌋 LAVA −5', sx, top - 24, 13, '#ff9a5c', 'center', '800');
+  }
+  // v4 ⚑ war standards: tall capturable banners, colour = current owner
+  for (const s of G.standards) {
+    const [sx, sy] = iso(s.x, s.y), top = sy - terrain(G, s.x, s.y).height * 10;
+    const col = s.owner === 'hero' ? '#3f7fd4' : s.owner === 'foe' ? '#c23b2e' : '#8b93a3';
+    const trim = s.owner === 'hero' ? '#ffd97a' : s.owner === 'foe' ? '#ffb37a' : '#d6deee';
+    diamond(sx, top, TW - 6, TH - 3);
+    c.fillStyle = s.owner === 'hero' ? 'rgba(63,127,212,0.34)' : s.owner === 'foe' ? 'rgba(194,59,46,0.34)' : 'rgba(200,205,220,0.22)';
+    c.fill();
+    c.strokeStyle = trim; c.lineWidth = 2.5; c.stroke();
+    // pole + finial + waving banner cloth
+    c.strokeStyle = '#4a3826'; c.lineWidth = 5; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(sx - 14, top + 8); c.lineTo(sx - 14, top - 84); c.stroke();
+    c.fillStyle = '#f0c75e'; c.beginPath(); c.arc(sx - 14, top - 88, 5, 0, 7); c.fill();
+    const wave = Math.sin(G.time * 4 + s.x) * 4;
+    c.fillStyle = col;
+    c.beginPath();
+    c.moveTo(sx - 14, top - 84);
+    c.quadraticCurveTo(sx + 12, top - 88 + wave, sx + 34, top - 78 + wave);
+    c.lineTo(sx + 26, top - 62 + wave);
+    c.quadraticCurveTo(sx + 8, top - 66 - wave, sx - 14, top - 58);
+    c.closePath(); c.fill();
+    c.strokeStyle = trim; c.lineWidth = 2; c.stroke();
+    text('⚑', sx + 8, top - 72 + wave * 0.5, 19, '#fff7e0', 'center', '800');
+    const label = s.owner === 'hero' ? '⚑ YOUR STANDARD +5%' : s.owner === 'foe' ? '⚑ ENEMY +5% HIT' : '⚑ CAPTURE! +5% HIT';
+    c.font = '800 12.5px system-ui, sans-serif';
+    const w = c.measureText(label).width + 18;
+    panel(sx - w / 2, top - 112, w, 22, 'rgba(14,16,26,0.92)', trim);
+    text(label, sx, top - 100, 12.5, trim, 'center', '800');
+  }
   for (const s of G.spawnMarks) {
     const [sx, sy] = iso(s.x, s.y), top = sy - terrain(G, s.x, s.y).height * 10;
     const pulse = 0.6 + Math.sin(G.time * 5) * 0.3;
@@ -426,8 +492,8 @@ function drawLinkLines(G) {
   const label = `✦ LINK ATTACK +${f.linkDmg} (${f.link.name})`;
   c.font = '800 23px system-ui, sans-serif';
   const w = c.measureText(label).width + 36;
-  panel(tx - 155 - w / 2, ty - 212, w, 44, 'rgba(46,32,10,0.96)', '#ffd97a');
-  text(label, tx - 155, ty - 189, 23, '#ffd97a', 'center', '800');
+  panel(tx - 320 - w / 2, ty - 207, w, 44, 'rgba(46,32,10,0.96)', '#ffd97a');
+  text(label, tx - 320, ty - 184, 23, '#ffd97a', 'center', '800');
 }
 function drawFx(G) {
   for (const pr of G.projs) {
@@ -493,7 +559,7 @@ function unitCard(G, u, x, y, w) {
   panel(x, y, w, 108);
   portrait(u, x + 40, y + 42, 30);
   text(`${u.name}`, x + 82, y + 24, 20, '#fff7e0', 'left', '800');
-  text(`${u.side === 'hero' ? CLASSES[u.cls].name + ' · Lv' + u.level : u.title}`, x + 82, y + 47, 14, '#aeb8cc', 'left', '600');
+  text(`${u.side === 'hero' ? CLASSES[u.cls].name + ' · Lv' + u.level : u.title}${u.elite ? ' · 👑 ELITE' : ''}${u.phase3 ? ' · 🌋 PHASE 3' : ''}`, x + 82, y + 47, 14, '#aeb8cc', 'left', '600');
   // hp bar
   c.fillStyle = 'rgba(255,255,255,0.14)'; rr(x + 82, y + 60, w - 102, 13, 5); c.fill();
   const frac = Math.max(0, u.hp / u.maxhp);
@@ -545,7 +611,7 @@ function drawPreview(G) {
   const p = G.preview; if (!p) return;
   const u = p.attacker, t = p.target;
   const [tx, ty] = iso(t.x, t.y);
-  const w = 300, h = p.kind === 'heal' ? 122 : 238;
+  const w = 300, h = p.kind === 'heal' ? 122 : 274;
   let x = Math.min(VW - w - 14, Math.max(14, tx + 52)), y = Math.max(76, Math.min(VH - 140 - h, ty - h - 30));
   panel(x, y, w, h, 'rgba(24,18,22,0.96)', '#a03c2e');
   if (p.kind === 'heal') {
@@ -573,6 +639,11 @@ function drawPreview(G) {
     text('✦ No link — park an ally beside the target!', x + 16, y + 112, 13.5, '#8b93a3', 'left', '600');
   }
   const notes = [];
+  if (f.chainHit || f.chainDmg) notes.push(`⛓ CHAIN x${f.chainCount}→x${f.chainCount + 1}: +${f.chainHit}% hit, +${f.chainDmg} dmg!`);
+  if (f.held) notes.push(`⚑ ${f.held} standard${f.held > 1 ? 's' : ''} held: +${f.stdHit}% hit${f.stdDmg ? ', +1 dmg' : ''}`);
+  if (t.elite) notes.push('👑 ELITE target: +8 HP, +2 ATK, +1 DEF');
+  if (t.phase3) notes.push('🌋 PHASE 3: lava cracks, elite guard, +2 ATK/SPD');
+  if (lavaAt(G, t.x, t.y)) notes.push('Target in 🌋 lava crack (−5/phase)');
   if (f.willRout) notes.push('🏃 This strike should ROUT the target!');
   else if (f.willShake) notes.push('💔 This strike should SHAKE the target!');
   if (f.morale === 'inspired') notes.push('⭐ Attacker INSPIRED +10% hit, +1 dmg');
@@ -587,7 +658,7 @@ function drawPreview(G) {
   if (p.kind === 'fireball') notes.push(G.weather.id === 'rain' ? 'Splashes · Burning · rain stops wildfire' : 'Splashes neighbours · Burning · ignites wildfire');
   if (p.kind === 'bash') notes.push('Stuns: target skips its turn');
   if (!notes.length) notes.push('Clean shot — no modifiers');
-  notes.slice(0, 3).forEach((n, i) => text('• ' + n, x + 16, y + 170 + i * 19, 13.5, '#ffd97a', 'left', '600'));
+  notes.slice(0, 4).forEach((n, i) => text('• ' + n, x + 16, y + 170 + i * 19, 13, i === 0 && f.chainHit ? '#ffd97a' : '#ffe9a8', 'left', '700'));
   const lethal = f.totalHi >= t.hp;
   text(`Target HP ${t.hp}/${t.maxhp} · 💜 ${t.morale}${lethal ? '  — LETHAL!' : ''}`, x + 16, y + h - 14, 15, lethal ? '#ff8a7a' : '#aeb8cc', 'left', '800');
 }
@@ -615,7 +686,7 @@ function drawMenu(G, hasSave) {
   button(G, 'howto', bx, y, 340, 50, '?  How to Play', { size: 18 }); y += 64;
   button(G, 'permadeath', bx, y, 340, 50, (G.permadeath ? '☠' : '○') + '  Permadeath: ' + (G.permadeath ? 'ON' : 'OFF'),
     { color: G.permadeath ? '#7a2e2e' : undefined, size: 18 });
-  text('Five heroes · ✦ link attacks · 💔 morale & rout · 🌪 weather fronts · 🚩 reinforcements', VW / 2, y + 88, 16, '#aeb8cc', 'center', '600');
+  text('Five heroes · ⛓ chain momentum · ⚑ war standards · ✦ link attacks · 💔 morale & rout', VW / 2, y + 88, 16, '#aeb8cc', 'center', '600');
   text('Mouse + keyboard · works fully offline', VW / 2, y + 114, 14.5, '#8b93a3', 'center', '500');
 }
 function squadRow(G, x, y, w) {
@@ -681,15 +752,16 @@ function drawEnd(G, won) {
     : 'The Ashen Court takes the crossing… this time. Regroup and try again.',
     VW / 2, 162, 19, '#d6deee', 'center', '600');
   const s = G.stats, alive = heroes(G).filter(h => h.alive).length;
-  panel(340, 204, 600, 252, 'rgba(18,20,30,0.96)', '#d8b45a');
+  panel(340, 200, 600, 268, 'rgba(18,20,30,0.96)', '#d8b45a');
   const rows = [
     ['Rounds fought', s.rounds], ['Enemies slain', s.kills], ['Enemies routed 🏃', s.routed || 0],
-    ['✦ Link attacks', G.comboCount], ['Damage dealt', s.damage],
+    ['✦ Link attacks', G.comboCount], ['⛓ Best chain', 'x' + (s.chainBest || 0)],
+    ['⚑ Standards captured', s.standardsTaken || 0], ['Damage dealt', s.damage],
     ['HP healed', s.healed], ['Heroes standing', alive + ' / ' + heroes(G).length],
   ];
   rows.forEach(([k, v], i) => {
-    text(k, 400, 236 + i * 33, 18, '#aeb8cc', 'left', '600');
-    text(String(v), 880, 236 + i * 33, 20, '#fff7e0', 'right', '800');
+    text(k, 400, 230 + i * 27, 17, '#aeb8cc', 'left', '600');
+    text(String(v), 880, 230 + i * 27, 19, '#fff7e0', 'right', '800');
   });
   panel(190, 478, 900, 92, 'rgba(18,20,30,0.92)');
   squadRow(G, 214, 488, 860);
@@ -708,6 +780,12 @@ function drawHelp(G) {
     ['Terrain', '🌲 Forest −20% to be hit · ▲ high ground +1 range, +10% hit · ★ objective.'],
     ['✦ Link', 'Flank (ally beside target): +15% hit, +2 dmg, and that ally LINK-'],
     ['', 'ATTACKS for bonus damage. Rogue flanks crit for +6.'],
+    ['⛓ Chain', 'Consecutive hero hits stack CHAIN: next strike +5% hit & +1 dmg'],
+    ['', 'per link (cap +15%/+4). A miss breaks it; the carrier is marked'],
+    ['', 'and the Court hunts them — one wound snaps the chain!'],
+    ['⚑ Standards', 'End a move on a WAR STANDARD to capture it: +5% hit per banner'],
+    ['', 'for your whole side, both = +1 dmg, +5 morale/round each.'],
+    ['', 'Enemies recapture them the same way. 👑 Elites: +8 HP, +2 ATK.'],
     ['💜 Morale', 'Wounds/crits/flanks break nerve: ⭐INSPIRED +10% hit · 💔SHAKEN'],
     ['', '−15% hit · 🏃ROUTING cannot attack — foes flee off the east edge!'],
     ['', 'Kills, Mend and holding the objective rally morale. Break them!'],
@@ -715,13 +793,14 @@ function drawHelp(G) {
     ['', 'ranged −15% · 🌪 gale ranged −10%, wildfire burns hotter & spreads.'],
     ['🚩 Waves', 'Reinforcements enter at purple 🚩 gates, telegraphed a round ahead.'],
     ['⚠ Siege', 'Catapult telegraphs red ⚠ tiles: −6 to anyone still there at end'],
-    ['', 'of your turn. Shells & fireballs ignite 🔥 wildfire. Boss enrages <50%!'],
+    ['', 'of your turn. Shells & fireballs ignite 🔥 wildfire. Boss enrages <50%,'],
+    ['', 'and 🌋 PHASE 3 <25%: lava cracks (−5/phase) + elite guard summon!'],
     ['Keys', 'Tab cycle · 1–5 select · Q ability · E end turn · Esc · H help · P pause'],
     ['Campaign', 'XP, levels, perk draft between missions, optional permadeath.'],
   ];
   lines.forEach(([k, v], i) => {
-    if (k) text(k, 292, 146 + i * 29, 16, '#ffd97a', 'left', '800');
-    text(v, 420, 146 + i * 29, 15.5, '#e6ecf6', 'left', '500');
+    if (k) text(k, 292, 136 + i * 19.5, 14.5, '#ffd97a', 'left', '800');
+    text(v, 420, 136 + i * 19.5, 14, '#e6ecf6', 'left', '500');
   });
   button(G, 'closeHelp', VW / 2 - 110, 592, 220, 48, 'Close (H)', { color: '#2e6b4f', size: 17 });
 }
@@ -733,10 +812,14 @@ export function draw(G, ctx, hasSave) {
       drawTopBar(G);
       { // v3 status chips: weather front + hazards + incoming reinforcements
         const parts = [`${G.weather.icon} ${G.weather.name.toUpperCase()}`];
-        if (G.telegraphs.length) parts.push('⚠ CATAPULT −6: move!');
-        if (G.fires.length) parts.push(`🔥 WILDFIRE −${G.weather.fireDmg}/round`);
-        const routing = G.units.filter(u => u.alive && moraleState(u) === 'routing').length;
-        if (routing) parts.push(`🏃 ${routing} ROUTING`);
+        parts.push(`⚑ STANDARDS ${standardsHeld(G, 'hero')}–${standardsHeld(G, 'foe')}`);
+        if (G.chain.count < 1) { // chain HUD takes the space when momentum is live
+          if (G.telegraphs.length) parts.push('⚠ CATAPULT −6');
+          if (G.fires.length) parts.push(`🔥 WILDFIRE −${G.weather.fireDmg}`);
+          if (G.lavas.length) parts.push('🌋 LAVA −5');
+          const routing = G.units.filter(u => u.alive && moraleState(u) === 'routing').length;
+          if (routing) parts.push(`🏃 ${routing} ROUTING`);
+        }
         const label = parts.join('   ·   ');
         c.font = '700 15px system-ui, sans-serif';
         const w = c.measureText(label).width + 36;
@@ -747,6 +830,17 @@ export function draw(G, ctx, hasSave) {
           const w2 = c.measureText(label2).width + 36;
           panel(10, 112, w2, 36, 'rgba(44,24,60,0.94)', '#c99aff');
           text(label2, 28, 131, 15, '#e8ddff', 'left', '700');
+        }
+        // v4 ⛓ CHAIN MOMENTUM counter: the biggest number on the HUD
+        if (G.chain.count >= 1) {
+          const carrier = G.units.find(u => u.id === G.chain.carrierId);
+          const b = chainBonus(G);
+          const cx = 448, cw = 300;
+          panel(cx, 72, cw, 58, 'rgba(46,32,10,0.96)', '#ffd97a');
+          text(`⛓ CHAIN x${G.chain.count}`, cx + 16, 93, 23, '#ffd97a', 'left', '800');
+          text(`+${b.hit}% · +${b.dmg} dmg`, cx + cw - 14, 93, 16, '#fff7e0', 'right', '800');
+          text(carrier ? `carrier ${carrier.name} — miss/wound breaks it` : 'a miss breaks it',
+            cx + 16, 117, 13.5, '#ffe9a8', 'left', '600');
         }
       }
       drawBottom(G); drawPreview(G);

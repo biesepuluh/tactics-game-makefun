@@ -14,8 +14,11 @@ export function createGame(seed) {
     progress: 0, perkChoices: [], time: 0, frozen: false, hoverBtn: null,
     fires: [], telegraphs: [], comboCount: 0, // v2: wildfire tiles, catapult warning zones, link attacks landed
     weather: weatherForRound(1), spawnMarks: [], wavesSpawned: [], focusId: null, // v3: weather front, reinforcement gates, AI focus-fire target
+    // v4: ⛓ chain momentum (consecutive hero hits this phase), ⚑ war standards
+    // (capturable buff banners), 🌋 boss phase-3 lava cracks.
+    chain: { count: 0, carrierId: null }, standards: [], lavas: [],
     mods: { hp: 0, atk: 0, move: 0, def: 0, hit: 0, swift: 0, morale: 0 },
-    heroes: {}, stats: { rounds: 0, damage: 0, kills: 0, lost: 0, healed: 0, routed: 0 },
+    heroes: {}, stats: { rounds: 0, damage: 0, kills: 0, lost: 0, healed: 0, routed: 0, chainBest: 0, standardsTaken: 0 },
     lastResult: null,
   };
 }
@@ -47,22 +50,23 @@ export function burst(G, x, y, colors, n = 16, speed = 1, up = 1) {
   }
 }
 
-function makeUnit(G, side, clsKey, name, x, y) {
+function makeUnit(G, side, clsKey, name, x, y, elite = false) {
   const base = side === 'hero' ? CLASSES[clsKey] : ENEMIES[clsKey];
   const saved = side === 'hero' ? G.heroes[clsKey] : null;
   const lvl = saved ? saved.level : 1;
   const u = {
     id: uid++, side, cls: clsKey, name, title: base.title || base.name, x, y, px: x, py: y,
-    maxhp: base.hp + (side === 'hero' ? G.mods.hp + (lvl - 1) * 3 : 0),
+    maxhp: base.hp + (side === 'hero' ? G.mods.hp + (lvl - 1) * 3 : 0) + (elite ? 8 : 0),
     move: base.move + (side === 'hero' ? G.mods.move : 0),
-    atk: base.atk + (side === 'hero' ? G.mods.atk + (lvl - 1) : 0),
-    def: base.def + (side === 'hero' ? G.mods.def : 0),
+    atk: base.atk + (side === 'hero' ? G.mods.atk + (lvl - 1) : 0) + (elite ? 2 : 0),
+    def: base.def + (side === 'hero' ? G.mods.def : 0) + (elite ? 1 : 0),
     rng: base.rng, spd: base.spd, color: base.color, trim: base.trim, skin: base.skin,
     weapon: base.weapon, boss: !!base.boss, ability: base.ability, cdMax: base.cd || 0,
     hp: 0, alive: true, moved: false, acted: false, cd: 0, overwatch: false,
     // v3 MORALE: 0..100. >=75 INSPIRED, <35 SHAKEN, <=15 ROUTING (boss never routs).
-    morale: base.boss ? 95 : (side === 'hero' ? 62 + G.mods.morale : 56), routed: false,
+    morale: base.boss ? 95 : elite ? 85 : (side === 'hero' ? 62 + G.mods.morale : 56), routed: false,
     burn: 0, stun: 0, shield: 0, linkUsed: false, enraged: false,
+    elite, phase3: false, lastCapture: null, // v4: 👑 elite variant, 🌋 boss phase 3
     face: side === 'hero' ? 1 : -1, level: lvl,
     xp: saved ? saved.xp : 0, bob: G.rng() * 6.28, flash: 0, lunge: 0, lungeDir: [0, 0], prevPos: null,
   };
@@ -72,7 +76,7 @@ function makeUnit(G, side, clsKey, name, x, y) {
 
 export function newCampaign(G) {
   G.missionIdx = 0; G.mods = { hp: 0, atk: 0, move: 0, def: 0, hit: 0, swift: 0, morale: 0 };
-  G.heroes = {}; G.stats = { rounds: 0, damage: 0, kills: 0, lost: 0, healed: 0, routed: 0 };
+  G.heroes = {}; G.stats = { rounds: 0, damage: 0, kills: 0, lost: 0, healed: 0, routed: 0, chainBest: 0, standardsTaken: 0 };
   for (const s of SQUAD) G.heroes[s.cls] = { level: 1, xp: 0, hp: null, dead: false };
   G.screen = 'briefing';
 }
@@ -82,14 +86,18 @@ export function startMission(G, idx) {
   G.parts = []; G.texts = []; G.projs = []; G.log = []; G.abilityMode = false;
   G.fires = []; G.telegraphs = []; G.comboCount = 0;
   G.weather = weatherForRound(1); G.spawnMarks = []; G.wavesSpawned = []; G.focusId = null;
+  G.chain = { count: 0, carrierId: null }; G.lavas = [];
   const m = mission(G);
+  G.standards = (m.standards || []).map(([x, y], i) => ({ x, y, owner: null, name: i === 0 ? 'West Standard' : 'East Standard' }));
   SQUAD.forEach((s, i) => {
     if (G.heroes[s.cls] && G.heroes[s.cls].dead) return;
     G.units.push(makeUnit(G, 'hero', s.cls, s.name, m.heroes[i][0], m.heroes[i][1]));
   });
-  for (const [k, x, y] of m.foes) G.units.push(makeUnit(G, 'foe', k, ENEMIES[k].name, x, y));
+  for (const [k, x, y, tag] of m.foes) G.units.push(makeUnit(G, 'foe', k, ENEMIES[k].name, x, y, tag === 'elite'));
   G.screen = 'battle';
   log(G, m.name, '#f0c75e'); log(G, 'Objective: ' + m.objective);
+  log(G, '⚑ Capture the WAR STANDARDS (end a move on one): +5% hit each, morale regen!', '#7ec8f7');
+  log(G, '⛓ Consecutive hits build CHAIN MOMENTUM — a miss breaks it!', '#ffd97a');
   log(G, `${G.weather.icon} Weather: ${G.weather.desc}`, '#9ad1d4');
   if (m.waves && m.waves.length) log(G, `🚩 Enemy reinforcements expected round ${m.waves[0].round} — gates telegraph a round ahead.`, '#ffb37a');
   banner(G, 'PLAYER PHASE', m.objective, '#7ec8f7'); sfx.turn();
@@ -115,7 +123,7 @@ export function moveRange(G, u) {
       const t = terrain(G, nx, ny); if (t.blocked) continue;
       const occ = unitAt(G, nx, ny);
       if (occ && occ.side !== u.side) continue;
-      const cost = cur.cost + t.cost + (fireAt(G, nx, ny) ? 2 : 0); // crossing wildfire is slow and risky
+      const cost = cur.cost + t.cost + (fireAt(G, nx, ny) ? 2 : 0) + (lavaAt(G, nx, ny) ? 2 : 0); // wildfire/lava crossings are slow and risky
       if (cost > u.move) continue;
       const k = key(nx, ny), old = out.get(k);
       if (!old || cost < old.cost) {
@@ -151,6 +159,69 @@ export function ignite(G, x, y) {
   if (x < 0 || y < 0 || x >= W || y >= H || terrain(G, x, y).blocked) return;
   const old = fireAt(G, x, y);
   if (old) old.turns = 2; else G.fires.push({ x, y, turns: 2 });
+}
+// v4 ⛓ CHAIN MOMENTUM: consecutive hero hits stack a chain. The NEXT hero
+// strike gains +5% hit and +1 damage per link (caps +15% / +4), shown in the
+// forecast and a big HUD counter. Momentum carries through the enemy phase,
+// but the carrier is marked: any hero miss, the carrier being wounded by a
+// foe, or the carrier falling breaks it — so attack order matters every
+// phase, and the enemy AI hunts the carrier to snap the chain.
+export const chainBonus = (G) => ({
+  hit: Math.min(15, G.chain.count * 5), dmg: Math.min(4, G.chain.count),
+});
+export function breakChain(G, reason) {
+  if (G.chain.count < 1) { G.chain.carrierId = null; return; }
+  log(G, `⛓ CHAIN x${G.chain.count} BROKEN — ${reason}!`, '#ff9a8a');
+  const carrier = G.units.find(u => u.id === G.chain.carrierId);
+  if (carrier && carrier.alive) floatText(G, carrier.x, carrier.y, '⛓ CHAIN BROKEN', '#ff8a7a', true);
+  G.chain = { count: 0, carrierId: null };
+}
+function advanceChain(G, u, t) {
+  if (u.side !== 'hero' || G.phase !== 'player') return;
+  G.chain.count++; G.chain.carrierId = u.id;
+  G.stats.chainBest = Math.max(G.stats.chainBest || 0, G.chain.count);
+  if (G.chain.count >= 2) {
+    const b = chainBonus(G);
+    floatText(G, t.x, t.y - 0.9, `⛓ CHAIN x${G.chain.count}!`, '#ffd97a', true);
+    burst(G, u.x, u.y, ['#ffd97a', '#fff3c4', '#7ec8f7'], 16, 1, 1.5);
+    log(G, `⛓ CHAIN x${G.chain.count}! Next hero strike +${b.hit}% hit, +${b.dmg} dmg — don't miss!`, '#ffd97a');
+    adjustMorale(G, u, 4);
+  }
+  if (G.chain.count >= 4) banner(G, `⛓ CHAIN x${G.chain.count}!`, 'Momentum is unstoppable — one miss breaks it all', '#ffd97a');
+}
+// v4 ⚑ WAR STANDARDS: two capturable banners per mission. End a move on one to
+// claim it for your side (foes recapture the same way). Each held standard
+// gives the whole side +5% hit, holding BOTH adds +1 damage, and holders
+// regenerate +5 morale per standard each round. Capture swings nearby nerve.
+export const standardAt = (G, x, y) => G.standards.find(s => s.x === x && s.y === y) || null;
+export const standardsHeld = (G, side) => G.standards.filter(s => s.owner === side).length;
+export function captureStandard(G, u) {
+  const s = standardAt(G, u.x, u.y);
+  if (!s || s.owner === u.side || !u.alive) return false;
+  const prev = s.owner;
+  s.owner = u.side; u.lastCapture = { x: s.x, y: s.y, prev };
+  if (u.side === 'hero') G.stats.standardsTaken = (G.stats.standardsTaken || 0) + 1;
+  const held = standardsHeld(G, u.side);
+  floatText(G, s.x, s.y, u.side === 'hero' ? '⚑ STANDARD CAPTURED!' : '⚑ STANDARD LOST!', u.side === 'hero' ? '#7ec8f7' : '#ff8a7a', true);
+  burst(G, s.x, s.y, u.side === 'hero' ? ['#7ec8f7', '#ffd97a', '#fff3c4'] : ['#ff8a7a', '#e5534b'], 26, 1.2, 1.7);
+  log(G, `⚑ ${u.name} ${prev ? 'RE' : ''}CAPTURES the ${s.name}! ${u.side === 'hero' ? 'Squad' : 'Ashen Court'} +${held * 5}% hit${held === 2 ? ', +1 dmg' : ''}, morale regen.`,
+    u.side === 'hero' ? '#7ec8f7' : '#ff9a8a');
+  if (held === 2) banner(G, '⚑ BOTH STANDARDS HELD!', u.side === 'hero' ? '+10% hit, +1 damage, morale surging!' : 'The Ashen Court holds both banners!', u.side === 'hero' ? '#7ec8f7' : '#ff8a7a');
+  adjustMorale(G, u, 10, 'standard captured');
+  for (const o of G.units) {
+    if (!o.alive || o === u || dist(o, u) > 3) continue;
+    adjustMorale(G, o, o.side === u.side ? 5 : -5);
+  }
+  sfx.level();
+  return true;
+}
+// v4 🌋 LAVA CRACKS (boss phase 3): permanent molten tiles, 5 damage to any
+// occupant at the start of its side's phase, +2 movement cost to cross.
+export const lavaAt = (G, x, y) => G.lavas.find(l => l.x === x && l.y === y) || null;
+export function crackLava(G, x, y) {
+  if (x < 0 || y < 0 || x >= W || y >= H || terrain(G, x, y).blocked || lavaAt(G, x, y)) return;
+  G.lavas.push({ x, y });
+  burst(G, x, y, ['#f07a2e', '#e5534b', '#ffd97a'], 14, 1.1);
 }
 // v3 MORALE & ROUT: every wound, crit, flank, ally death and shelling shakes a
 // unit; kills, heals, rallies and holding the objective inspire it. INSPIRED
@@ -291,13 +362,17 @@ export function forecast(G, u, t, kind = 'attack') {
   // v3: morale + weather are part of every forecast, shown before you commit.
   const moraleHit = morale === 'inspired' ? 10 : morale === 'shaken' ? -15 : 0;
   const weatherHit = G.weather.allHit + (ranged ? G.weather.rangedHit : 0);
+  // v4: chain momentum (heroes, player phase) + war-standard buffs (both sides)
+  const chain = u.side === 'hero' && G.phase === 'player' ? chainBonus(G) : { hit: 0, dmg: 0 };
+  const held = standardsHeld(G, u.side);
+  const stdHit = held * 5, stdDmg = held === 2 ? 1 : 0;
   let hit = 85 + (u.side === 'hero' ? G.mods.hit : 0) - cover + heightAdv * 10 + (flank ? 15 : 0)
-    + moraleHit + weatherHit;
-  if (kind === 'fireball') hit = 92 - cover / 2 + moraleHit + weatherHit;
+    + moraleHit + weatherHit + chain.hit + stdHit;
+  if (kind === 'fireball') hit = 92 - cover / 2 + moraleHit + weatherHit + chain.hit + stdHit;
   if (kind === 'bash') hit -= 5;
   hit = clamp(Math.round(hit), 35, 98);
   let dmg = Math.max(1, u.atk - t.def + (flank ? 2 : 0) + (heightAdv > 0 ? 1 : 0)
-    + (morale === 'inspired' ? 1 : morale === 'shaken' ? -1 : 0));
+    + (morale === 'inspired' ? 1 : morale === 'shaken' ? -1 : 0) + chain.dmg + stdDmg);
   if (kind === 'fireball') dmg = Math.max(2, u.atk + 2 - Math.floor(t.def / 2) + (G.weather.id === 'rain' ? -2 : 0));
   const critCh = u.cls === 'rogue' && flank ? 65 : 10;
   const critBonus = u.cls === 'rogue' && flank ? 6 : 4;
@@ -309,7 +384,8 @@ export function forecast(G, u, t, kind = 'attack') {
   const willRout = !t.boss && t.morale - moraleShock <= 15 && t.morale > 15;
   return { hit, dmg, dmgLo: Math.max(1, dmg - 1), dmgHi: dmg + 1, cover, heightAdv, flank, critCh, critBonus,
     link, linkDmg, totalLo: Math.max(1, dmg - 1) + linkDmg, totalHi: dmg + 1 + linkDmg,
-    morale, targetMorale, moraleHit, weatherHit, ranged, willShake, willRout };
+    morale, targetMorale, moraleHit, weatherHit, ranged, willShake, willRout,
+    chainCount: G.chain.count, chainHit: chain.hit, chainDmg: chain.dmg, held, stdHit, stdDmg };
 }
 
 // ---- animation queue: steps run one at a time; a step may enqueue more ----
@@ -342,6 +418,9 @@ function hurt(G, target, amount, source, opts = {}) {
   target.hp -= dmg; target.flash = 1;
   if (source && source.side === 'hero') G.stats.damage += dmg;
   if (source && source.side === 'foe' && target.side === 'hero' && dmg > 0) G.focusId = target.id; // AI focus-fire memory
+  // v4: wounding the chain carrier snaps the momentum (AI hunts the carrier).
+  if (source && source.side === 'foe' && dmg > 0 && target.id === G.chain.carrierId && G.chain.count > 0)
+    breakChain(G, `${target.name} was wounded`);
   // v3: wounds shake nerve; crits and flank attacks shake it much harder.
   if (target.hp > 0 && dmg > 0)
     adjustMorale(G, target, -Math.round(dmg * 1.2) - (opts.crit ? 8 : 0) - (opts.flank ? 6 : 0),
@@ -352,6 +431,28 @@ function hurt(G, target, amount, source, opts = {}) {
     floatText(G, target.x, target.y, '💢 GORVATH ENRAGED!', '#ff6b5e', true);
     burst(G, target.x, target.y, ['#e5534b', '#f0a13c', '#ffd97a'], 34, 1.7);
     log(G, '💢 GORVATH ENRAGES — Phase 2! +3 ATK, slam hits harder!', '#ff8a7a');
+  }
+  // v4 🌋 BOSS PHASE 3: below 25% HP Gorvath cracks the ford open — lava
+  // splits the ground under the nearest heroes and around him, an elite guard
+  // answers his roar, and he gains +2 ATK / +2 SPD for the last stand.
+  if (target.boss && target.alive && target.hp > 0 && !target.phase3 && target.hp <= target.maxhp * 0.25) {
+    target.phase3 = true; target.enraged = true; target.atk += 2; target.spd += 2;
+    G.shake = Math.max(G.shake, 1);
+    banner(G, '🌋 PHASE 3 — THE FORD CRACKS!', 'Lava splits the ground · an elite guard answers Gorvath!', '#ff7a3c');
+    floatText(G, target.x, target.y, '🌋 PHASE 3!', '#ff7a3c', true);
+    burst(G, target.x, target.y, ['#f07a2e', '#e5534b', '#ffd97a', '#3a3a42'], 44, 1.9);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) crackLava(G, target.x + dx, target.y + dy);
+    const nearest = heroes(G).filter(h => h.alive).sort((a, b) => dist(a, target) - dist(b, target)).slice(0, 2);
+    for (const h of nearest) { crackLava(G, h.x, h.y); floatText(G, h.x, h.y, '🌋 LAVA!', '#ff7a3c', true); }
+    const gate = freeSpawnTile(G, 11, 4);
+    if (gate) {
+      const guard = makeUnit(G, 'foe', 'raider', ENEMIES.raider.name, gate.x, gate.y, true);
+      G.units.push(guard);
+      floatText(G, gate.x, gate.y, '👑 ELITE GUARD!', '#ff8a7a', true);
+      burst(G, gate.x, gate.y, ['#ff8a7a', '#ffd97a'], 22, 1.2);
+    }
+    log(G, '🌋 GORVATH PHASE 3! +2 ATK/SPD, lava cracks (−5/phase, move!), elite guard summoned!', '#ff7a3c');
+    for (const h of heroes(G)) if (h.alive) adjustMorale(G, h, -6, 'the ford cracks');
   }
   if (target.hp <= 0 && target.alive) {
     target.hp = 0; target.alive = false; sfx.die();
@@ -371,6 +472,7 @@ function hurt(G, target, amount, source, opts = {}) {
           adjustMorale(G, u, 4);
     }
     if (G.selected === target) G.selected = null;
+    if (target.id === G.chain.carrierId && G.chain.count > 0) breakChain(G, `${target.name} fell`);
   }
   return dmg;
 }
@@ -404,6 +506,7 @@ export function doMove(G, u, node, after) {
   }
   enqueue(G, { t: 0, dur: 0.01, start() {
     u.moved = true;
+    captureStandard(G, u); // v4: ending a move on a ⚑ war standard claims it
     if (u.side === 'hero' && moraleState(u) === 'routing') adjustMorale(G, u, 18, 'regrouped');
     if (after) after();
   } });
@@ -443,6 +546,7 @@ export function strike(G, u, t, kind = 'attack') {
         floatText(G, t.x, t.y, 'MISS', '#aab4c8'); sfx.miss();
         log(G, `${u.name} misses ${t.name} (${f.hit}%).`);
         adjustMorale(G, u, -3); adjustMorale(G, t, 3);
+        if (u.side === 'hero' && G.phase === 'player' && G.chain.count > 0) breakChain(G, `${u.name} missed`);
         return;
       }
       const crit = G.rng() * 100 < f.critCh;
@@ -452,7 +556,8 @@ export function strike(G, u, t, kind = 'attack') {
       sfx.hurt();
       floatText(G, t.x, t.y, (crit ? 'CRIT ' : '') + '-' + dealt, crit ? '#f0c75e' : '#ff8a7a', crit);
       burst(G, t.x, t.y, kind === 'fireball' ? ['#f0a13c', '#e5534b', '#ffd97a'] : ['#e8e2d4', '#c94f42'], kind === 'fireball' ? 30 : 12, 1.3);
-      log(G, `${u.name} hits ${t.name} for ${dealt}${crit ? ' (crit!)' : ''}${f.flank ? ' [flank]' : ''}.`);
+      log(G, `${u.name} hits ${t.name} for ${dealt}${crit ? ' (crit!)' : ''}${f.flank ? ' [flank]' : ''}${f.chainDmg ? ` [⛓ chain +${f.chainDmg}]` : ''}.`);
+      advanceChain(G, u, t); // v4: every landed hero hit stacks the momentum
       // v2 LINK ATTACK lands right after the main hit.
       if (f.link && t.alive && f.link.alive && !f.link.linkUsed) {
         f.link.linkUsed = true;
@@ -527,6 +632,11 @@ export function playerOverwatch(G, u) {
 }
 export function undoMove(G, u) {
   if (!u.prevPos || u.acted || G.busy) return;
+  if (u.lastCapture && u.lastCapture.x === u.x && u.lastCapture.y === u.y) {
+    const s = standardAt(G, u.x, u.y);
+    if (s && s.owner === u.side) s.owner = u.lastCapture.prev; // undo also un-captures
+    u.lastCapture = null;
+  }
   u.x = u.prevPos.x; u.y = u.prevPos.y; u.px = u.x; u.py = u.y;
   u.moved = false; u.prevPos = null; sfx.click();
   log(G, `${u.name} steps back.`);
@@ -541,6 +651,13 @@ function afterHeroAction(G, u) {
 // ---- phases, AI, mission end ----
 function phaseStart(G, side) {
   if (side === 'hero') tickWildfire(G);
+  // v4: held ⚑ standards steady the whole side's nerve each round.
+  const heldStd = standardsHeld(G, side);
+  if (heldStd > 0) {
+    for (const u of G.units) if (u.alive && u.side === side) adjustMorale(G, u, heldStd * 5);
+    log(G, `⚑ ${side === 'hero' ? 'Squad' : 'Ashen Court'} holds ${heldStd} standard${heldStd > 1 ? 's' : ''}: +${heldStd * 5} morale, +${heldStd * 5}% hit.`,
+      side === 'hero' ? '#7ec8f7' : '#ff9a8a');
+  }
   for (const u of G.units) {
     if (!u.alive || u.side !== side) continue;
     u.moved = false; u.acted = false; u.prevPos = null; u.shield = 0; u.linkUsed = false; u.lunge = 0;
@@ -557,6 +674,13 @@ function phaseStart(G, side) {
       burst(G, u.x, u.y, ['#f0a13c', '#e5534b'], 10, 0.8);
       log(G, `${u.name} burns for ${d}.`, '#ffb37a');
     }
+    if (u.alive && lavaAt(G, u.x, u.y)) { // v4 🌋 standing in a lava crack
+      const d = hurt(G, u, 5, null);
+      floatText(G, u.x, u.y, '-' + d + ' 🌋 LAVA', '#ff7a3c', true);
+      burst(G, u.x, u.y, ['#f07a2e', '#e5534b'], 14, 1);
+      log(G, `🌋 ${u.name} stands in a lava crack (-${d}) — move off it!`, '#ff9a5c');
+      adjustMorale(G, u, -8, 'lava');
+    }
   }
 }
 export function endPlayerTurn(G) {
@@ -572,6 +696,13 @@ export function endPlayerTurn(G) {
   }
   resolveCatapult(G); // telegraphed shells land as your turn ends
   if (checkEnd(G)) return;
+  // v4: momentum CARRIES into the enemy phase — but the carrier is marked.
+  // The Court hunts the carrier; one wound snaps the chain before your next
+  // phase can spend it. Protect the carrier or watch the bonus die.
+  if (G.chain.count >= 2) {
+    const carrier = G.units.find(u => u.id === G.chain.carrierId);
+    log(G, `⛓ Chain x${G.chain.count} carries over — the Court will hunt ${carrier ? carrier.name : 'the carrier'} to break it!`, '#ffd97a');
+  }
   G.phase = 'enemy';
   banner(G, 'ENEMY PHASE', 'The Ashen Court moves…', '#ff8a7a'); sfx.enemyTurn();
   phaseStart(G, 'foe');
@@ -675,6 +806,11 @@ function aiAct(G, u) {
     let score = terr.cover * 0.06 + terr.height * 1.2 - node.cost * 0.08;
     if (G.telegraphs.some(t => t.x === node.x && t.y === node.y)) score -= 9; // AI flees shell zones
     if (fireAt(G, node.x, node.y)) score -= 6; // ...and wildfire
+    if (lavaAt(G, node.x, node.y)) score -= 7; // ...and phase-3 lava cracks
+    // v4 AI: seize ⚑ war standards — recapturing a hero-held banner is worth
+    // even more, it strips the squad's buff and hands it to the Court.
+    const std = standardAt(G, node.x, node.y);
+    if (std && std.owner !== 'foe') score += std.owner === 'hero' ? 17 : 12;
     if (G.spawnMarks.some(t => t.x === node.x && t.y === node.y)) score -= 1.5; // don't block the gate
     // v3 AI: wounded/shaken foes value cover and distance far more (tactical
     // retreat toward the shaman), ranged foes kite, everyone counts exposure —
@@ -693,6 +829,7 @@ function aiAct(G, u) {
       let s = f.dmg * f.hit / 100 + (f.totalHi >= t.hp ? 15 : 0) + (t.maxhp - t.hp) * 0.12;
       if (t.cls === 'cleric' || t.cls === 'mage') s += 1.5;
       if (t.id === G.focusId) s += 4.5; // focus fire: finish what a comrade started
+      if (t.id === G.chain.carrierId && G.chain.count >= 1) s += 4 + G.chain.count * 2.5; // v4: snap the ⛓ chain carrier
       s += Math.max(0, 60 - t.morale) * 0.09; // prey on shaken heroes
       if (f.willRout) s += 7; else if (f.willShake) s += 3.5; // break their nerve
       if (f.link) s += 2.5; // positioning that enables a link attack

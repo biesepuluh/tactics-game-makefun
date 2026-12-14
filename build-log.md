@@ -80,6 +80,38 @@ Three new systems plus a smarter AI, all visible in the cover screenshot
   unit cards and forecast panel show morale state; help/menu/briefings
   rewritten for the new systems.
 
+## v4 update (14 Dec 2026)
+
+Three new systems plus elite variants, all visible in the cover screenshot
+(`?shot=battle`, restaged as the final blow with every system live):
+
+- **⛓ Chain Momentum** — consecutive hero hits stack a chain counter (big
+  HUD panel, carrier gold ring + tag, forecast line). Next hero strike gains
+  +5% hit / +1 damage per link (caps +15% / +4). Momentum carries through
+  the enemy phase, but any hero miss, or the carrier being wounded/falling,
+  breaks it. Enemy AI target scoring adds a growing bonus for hitting the
+  carrier, so protecting the carrier is a real positioning problem.
+- **⚑ War Standards** — two capturable tall banners per mission (blue =
+  yours, red = Court, grey = neutral, labelled with the buff). End a move on
+  one to capture; each held standard gives the whole side +5% hit and
+  +5 morale/round regen, both held adds +1 damage. Capture swings nearby
+  morale, undo un-captures, HUD tracks ⚑ score, and enemy AI scoring values
+  seizing neutral banners and recapturing hero-held ones even higher.
+- **🌋 Boss Phase 3 + 👑 Elites** — below 25% HP Gorvath cracks permanent
+  lava fissures around himself and under the two nearest heroes (−5/phase
+  to occupants, +2 movement cost, AI avoids them), summons a crowned elite
+  raider guard, and gains +2 ATK/SPD with a molten double aura. Elite
+  variants (gold crown, +8 HP / +2 ATK / +1 DEF, morale 85) anchor the
+  brute in every mission.
+- Cover restaged: ⛓ CHAIN x3 (carrier Bram) feeding INSPIRED Fenn's forecast
+  98% · 11–13 (crit 65%) · ✦ LINK +6 · TOTAL 17–19 — LETHAL vs 🌋 Phase-3
+  Gorvath at 14/58 HP; Sable on the captured ⚑ West Standard, 👑 elite
+  brute by the enemy-held East Standard (⚑ 1–1), lava cracks, routing
+  raider, gale wildfire, catapult cross, reinforcement gates.
+- Enemy shot: Phase-3 slam in ash rain with chain carrier hunted and east
+  standard recaptured. Victory stats add best chain + standards captured.
+  Help, menu, briefings, forecast notes and unit cards cover the new rules.
+
 ## Design decisions
 
 - Isometric over top-down: reads as "tactics game" instantly in the cover
@@ -99,6 +131,10 @@ Three new systems plus a smarter AI, all visible in the cover screenshot
   weather cycle, inspired/shaken forecast modifiers, rout prediction,
   routing foe flees off-board and is counted, boss never routs, ash rain
   blocks ignition, reinforcement gates telegraph then spawn on schedule.
+  v4 checks: standard capture/recapture/undo + forecast buff, chain bonus
+  caps, hit advances chain, carrier wound breaks it, elite stats, Phase 3
+  trigger with lava + elite-guard summon, AI wounds the chain carrier in
+  12/12 staged enemy phases, cover forecast lethal on the low roll.
 - All four `?shot=` scenes rendered headless at 1280×720 and visually
   inspected; layout fixes applied (turn-order strip overlap, banner height,
   briefing overlay contrast). JPEGs compressed well under the 262144-byte cap.

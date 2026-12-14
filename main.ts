@@ -9,6 +9,10 @@
 // (clear dusk, ash rain that douses fire and ruins archery, ember gales that fan wildfire),
 // reinforcement waves arrive through telegraphed gates, and the enemy AI focus-fires the
 // wounded, preys on shaken heroes, kites, retreats and rallies its own broken troops.
+// Consecutive hero hits stack chain momentum (+hit/+damage per link) whose marked
+// carrier the AI hunts to break it with one wound; two capturable war standards per
+// mission buff the holding side; the boss cracks lava fissures and summons an elite
+// guard in phase 3 below 25% HP, and crowned elite foes anchor every mission.
 // A three-mission campaign carries the squad from the ford to a final stand, and optional
 // permadeath makes a fallen hero stay fallen.
 // This file (Node 22, standard library only) is the hand-in step: it copies game/ and

@@ -1,6 +1,6 @@
 // Emberfall Tactics — game state, rules, combat, AI and animation queue.
 // No drawing here: render.js paints G, input.js calls the action functions.
-import { W, H, TERRAIN, CLASSES, ENEMIES, SQUAD, MISSIONS, PERKS } from './config.js';
+import { W, H, TERRAIN, CLASSES, ENEMIES, SQUAD, MISSIONS, PERKS, weatherForRound } from './config.js';
 import { makeRng, clamp, dist, key } from './random.js';
 import { sfx } from './audio.js';
 
@@ -13,8 +13,9 @@ export function createGame(seed) {
     banner: null, buttons: [], permadeath: false, help: false, paused: false,
     progress: 0, perkChoices: [], time: 0, frozen: false, hoverBtn: null,
     fires: [], telegraphs: [], comboCount: 0, // v2: wildfire tiles, catapult warning zones, link attacks landed
-    mods: { hp: 0, atk: 0, move: 0, def: 0, hit: 0, swift: 0 },
-    heroes: {}, stats: { rounds: 0, damage: 0, kills: 0, lost: 0, healed: 0 },
+    weather: weatherForRound(1), spawnMarks: [], wavesSpawned: [], focusId: null, // v3: weather front, reinforcement gates, AI focus-fire target
+    mods: { hp: 0, atk: 0, move: 0, def: 0, hit: 0, swift: 0, morale: 0 },
+    heroes: {}, stats: { rounds: 0, damage: 0, kills: 0, lost: 0, healed: 0, routed: 0 },
     lastResult: null,
   };
 }
@@ -59,6 +60,8 @@ function makeUnit(G, side, clsKey, name, x, y) {
     rng: base.rng, spd: base.spd, color: base.color, trim: base.trim, skin: base.skin,
     weapon: base.weapon, boss: !!base.boss, ability: base.ability, cdMax: base.cd || 0,
     hp: 0, alive: true, moved: false, acted: false, cd: 0, overwatch: false,
+    // v3 MORALE: 0..100. >=75 INSPIRED, <35 SHAKEN, <=15 ROUTING (boss never routs).
+    morale: base.boss ? 95 : (side === 'hero' ? 62 + G.mods.morale : 56), routed: false,
     burn: 0, stun: 0, shield: 0, linkUsed: false, enraged: false,
     face: side === 'hero' ? 1 : -1, level: lvl,
     xp: saved ? saved.xp : 0, bob: G.rng() * 6.28, flash: 0, lunge: 0, lungeDir: [0, 0], prevPos: null,
@@ -68,8 +71,8 @@ function makeUnit(G, side, clsKey, name, x, y) {
 }
 
 export function newCampaign(G) {
-  G.missionIdx = 0; G.mods = { hp: 0, atk: 0, move: 0, def: 0, hit: 0, swift: 0 };
-  G.heroes = {}; G.stats = { rounds: 0, damage: 0, kills: 0, lost: 0, healed: 0 };
+  G.missionIdx = 0; G.mods = { hp: 0, atk: 0, move: 0, def: 0, hit: 0, swift: 0, morale: 0 };
+  G.heroes = {}; G.stats = { rounds: 0, damage: 0, kills: 0, lost: 0, healed: 0, routed: 0 };
   for (const s of SQUAD) G.heroes[s.cls] = { level: 1, xp: 0, hp: null, dead: false };
   G.screen = 'briefing';
 }
@@ -78,6 +81,7 @@ export function startMission(G, idx) {
   G.units = []; G.selected = null; G.preview = null; G.queue = []; G.busy = false;
   G.parts = []; G.texts = []; G.projs = []; G.log = []; G.abilityMode = false;
   G.fires = []; G.telegraphs = []; G.comboCount = 0;
+  G.weather = weatherForRound(1); G.spawnMarks = []; G.wavesSpawned = []; G.focusId = null;
   const m = mission(G);
   SQUAD.forEach((s, i) => {
     if (G.heroes[s.cls] && G.heroes[s.cls].dead) return;
@@ -86,6 +90,8 @@ export function startMission(G, idx) {
   for (const [k, x, y] of m.foes) G.units.push(makeUnit(G, 'foe', k, ENEMIES[k].name, x, y));
   G.screen = 'battle';
   log(G, m.name, '#f0c75e'); log(G, 'Objective: ' + m.objective);
+  log(G, `${G.weather.icon} Weather: ${G.weather.desc}`, '#9ad1d4');
+  if (m.waves && m.waves.length) log(G, `🚩 Enemy reinforcements expected round ${m.waves[0].round} — gates telegraph a round ahead.`, '#ffb37a');
   banner(G, 'PLAYER PHASE', m.objective, '#7ec8f7'); sfx.turn();
   const first = heroes(G)[0]; if (first) select(G, first);
 }
@@ -141,9 +147,90 @@ export function linkAlly(G, atk, def) {
 // v2 WILDFIRE: burning ground tiles (from fireballs and catapult shells).
 export const fireAt = (G, x, y) => G.fires.find(f => f.x === x && f.y === y) || null;
 export function ignite(G, x, y) {
+  if (G.weather.id === 'rain') return; // ash rain: nothing catches
   if (x < 0 || y < 0 || x >= W || y >= H || terrain(G, x, y).blocked) return;
   const old = fireAt(G, x, y);
   if (old) old.turns = 2; else G.fires.push({ x, y, turns: 2 });
+}
+// v3 MORALE & ROUT: every wound, crit, flank, ally death and shelling shakes a
+// unit; kills, heals, rallies and holding the objective inspire it. INSPIRED
+// (>=75) hits harder, SHAKEN (<35) fights poorly, ROUTING (<=15) cannot attack
+// at all — foes flee for the east edge and leave the battle, heroes may only
+// move (and regroup). Break the warband's nerve and you may not need to kill it.
+export const moraleState = (u) => u.morale >= 75 ? 'inspired' : u.morale <= 15 ? 'routing' : u.morale < 35 ? 'shaken' : 'steady';
+export function adjustMorale(G, u, delta, reason = '') {
+  if (!u || !u.alive || delta === 0) return;
+  const before = moraleState(u);
+  const floor = u.boss ? 40 : 0; // Gorvath can be shaken, never routed
+  u.morale = clamp(u.morale + delta, floor, 100);
+  const after = moraleState(u);
+  if (after === before) return;
+  if (after === 'routing') {
+    floatText(G, u.x, u.y, '🏃 ROUTING!', '#ff8a7a', true);
+    log(G, `🏃 ${u.name} is ROUTING${reason ? ' (' + reason + ')' : ''} — no attacks until rallied!`, '#ff9a8a');
+  } else if (after === 'shaken') {
+    floatText(G, u.x, u.y, '💔 SHAKEN', '#ffb37a', true);
+    log(G, `💔 ${u.name} is SHAKEN (-15% hit, -1 dmg).`, '#ffb37a');
+  } else if (after === 'inspired') {
+    floatText(G, u.x, u.y, '⭐ INSPIRED!', '#ffd97a', true);
+    log(G, `⭐ ${u.name} is INSPIRED (+10% hit, +1 dmg)!`, '#ffd97a');
+  } else if (before === 'routing' || before === 'shaken') {
+    floatText(G, u.x, u.y, '✦ RALLIED', '#a8e6a1', true);
+    log(G, `✦ ${u.name} rallies${reason ? ' (' + reason + ')' : ''}.`, '#a8e6a1');
+  }
+}
+// v3 WEATHER FRONTS + REINFORCEMENT WAVES, resolved as each round begins.
+function applyWeather(G) {
+  const w = weatherForRound(G.round);
+  if (w.id === G.weather.id) return;
+  G.weather = w;
+  banner(G, `${w.icon} ${w.name.toUpperCase()}`, w.desc, '#9ad1d4');
+  log(G, `${w.icon} Weather front: ${w.desc}`, '#9ad1d4');
+  if (w.id === 'rain' && G.fires.length) {
+    for (const f of G.fires) burst(G, f.x, f.y, ['#cfe8f5', '#8b93a3'], 8, 0.6, 1.2);
+    G.fires = [];
+    log(G, '🌧 Ash rain hisses the wildfire out!', '#9ad1d4');
+  }
+}
+function freeSpawnTile(G, x, y) {
+  if (!unitAt(G, x, y) && !terrain(G, x, y).blocked) return { x, y };
+  for (let r = 1; r <= 3; r++)
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      if (!unitAt(G, nx, ny) && !terrain(G, nx, ny).blocked) return { x: nx, y: ny };
+    }
+  return null;
+}
+function updateWaves(G) {
+  const m = mission(G);
+  if (!m.waves) return;
+  for (const wave of m.waves) {
+    if (wave.round === G.round + 1 && !G.wavesSpawned.includes(wave.round)) {
+      G.spawnMarks = wave.foes.map(([, x, y]) => ({ x, y, round: wave.round }));
+      log(G, `🚩 REINFORCEMENTS INCOMING next round — purple gates mark where they enter!`, '#ffb37a');
+      for (const s of G.spawnMarks) floatText(G, s.x, s.y, '🚩 INCOMING', '#ffb37a', true);
+    }
+    if (wave.round === G.round && !G.wavesSpawned.includes(wave.round)) {
+      G.wavesSpawned.push(wave.round);
+      G.spawnMarks = G.spawnMarks.filter(s => s.round !== wave.round);
+      let arrived = 0;
+      for (const [k, x, y] of wave.foes) {
+        const tile = freeSpawnTile(G, x, y);
+        if (!tile) continue;
+        const u = makeUnit(G, 'foe', k, ENEMIES[k].name, tile.x, tile.y);
+        u.morale = 82; // fresh troops arrive INSPIRED
+        G.units.push(u); arrived++;
+        burst(G, tile.x, tile.y, ['#ff8a7a', '#ffd97a'], 18, 1.1);
+        floatText(G, tile.x, tile.y, '🚩 REINFORCEMENT', '#ff8a7a', true);
+      }
+      if (arrived) {
+        banner(G, '🚩 REINFORCEMENTS!', `${arrived} fresh Ashen Court fighters enter the battle!`, '#ff8a7a');
+        log(G, `🚩 ${arrived} enemy reinforcements arrive INSPIRED — break them before they settle!`, '#ff9a8a');
+        for (const h of heroes(G)) if (h.alive) adjustMorale(G, h, -4);
+      }
+    }
+  }
 }
 function tickWildfire(G) { // once per round, at player-phase start: burn, spread, die down
   if (!G.fires.length) return;
@@ -151,12 +238,13 @@ function tickWildfire(G) { // once per round, at player-phase start: burn, sprea
   for (const f of G.fires) {
     const u = unitAt(G, f.x, f.y);
     if (u) {
-      const d = hurt(G, u, 3, null);
+      const d = hurt(G, u, G.weather.fireDmg || 3, null); // ember gale burns hotter
       floatText(G, u.x, u.y, '-' + d + ' WILDFIRE', '#f0a13c');
       log(G, `${u.name} stands in wildfire (-${d})!`, '#ffb37a');
+      adjustMorale(G, u, -8, 'wildfire');
     }
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
-      if (tileChar(G, f.x + dx, f.y + dy) === 'f' && G.rng() < 0.6) spread.push([f.x + dx, f.y + dy]);
+      if (tileChar(G, f.x + dx, f.y + dy) === 'f' && (G.weather.id === 'gale' || G.rng() < 0.6)) spread.push([f.x + dx, f.y + dy]);
     f.turns--;
   }
   G.fires = G.fires.filter(f => f.turns > 0);
@@ -189,6 +277,7 @@ function resolveCatapult(G) {
       const d = hurt(G, u, 6, null);
       floatText(G, u.x, u.y, '-' + d + ' CATAPULT', '#ff8a7a', true);
       log(G, `Catapult shell hits ${u.name} for ${d}!`, '#ff9a8a');
+      adjustMorale(G, u, -12, 'catapult shelling');
     }
   }
   log(G, '⚠ Catapult shells land — the ground catches fire!', '#ffb37a');
@@ -197,18 +286,30 @@ export function forecast(G, u, t, kind = 'attack') {
   const cover = terrain(G, t.x, t.y).cover;
   const heightAdv = terrain(G, u.x, u.y).height - terrain(G, t.x, t.y).height;
   const flank = flanked(G, u, t);
-  let hit = 85 + (u.side === 'hero' ? G.mods.hit : 0) - cover + heightAdv * 10 + (flank ? 15 : 0);
-  if (kind === 'fireball') hit = 92 - cover / 2;
+  const morale = moraleState(u), targetMorale = moraleState(t);
+  const ranged = Math.abs(u.x - t.x) + Math.abs(u.y - t.y) > 1 || kind === 'fireball';
+  // v3: morale + weather are part of every forecast, shown before you commit.
+  const moraleHit = morale === 'inspired' ? 10 : morale === 'shaken' ? -15 : 0;
+  const weatherHit = G.weather.allHit + (ranged ? G.weather.rangedHit : 0);
+  let hit = 85 + (u.side === 'hero' ? G.mods.hit : 0) - cover + heightAdv * 10 + (flank ? 15 : 0)
+    + moraleHit + weatherHit;
+  if (kind === 'fireball') hit = 92 - cover / 2 + moraleHit + weatherHit;
   if (kind === 'bash') hit -= 5;
   hit = clamp(Math.round(hit), 35, 98);
-  let dmg = Math.max(1, u.atk - t.def + (flank ? 2 : 0) + (heightAdv > 0 ? 1 : 0));
-  if (kind === 'fireball') dmg = Math.max(2, u.atk + 2 - Math.floor(t.def / 2));
+  let dmg = Math.max(1, u.atk - t.def + (flank ? 2 : 0) + (heightAdv > 0 ? 1 : 0)
+    + (morale === 'inspired' ? 1 : morale === 'shaken' ? -1 : 0));
+  if (kind === 'fireball') dmg = Math.max(2, u.atk + 2 - Math.floor(t.def / 2) + (G.weather.id === 'rain' ? -2 : 0));
   const critCh = u.cls === 'rogue' && flank ? 65 : 10;
   const critBonus = u.cls === 'rogue' && flank ? 6 : 4;
   const link = kind === 'attack' ? linkAlly(G, u, t) : null;
   const linkDmg = link ? Math.max(2, Math.ceil((link.atk - t.def) / 2) + 2) : 0;
+  // Will this strike break the target's nerve? (damage + flank/crit shock)
+  const moraleShock = Math.round(dmg * 1.2) + (flank ? 6 : 0);
+  const willShake = !t.boss && t.morale - moraleShock < 35 && t.morale >= 35;
+  const willRout = !t.boss && t.morale - moraleShock <= 15 && t.morale > 15;
   return { hit, dmg, dmgLo: Math.max(1, dmg - 1), dmgHi: dmg + 1, cover, heightAdv, flank, critCh, critBonus,
-    link, linkDmg, totalLo: Math.max(1, dmg - 1) + linkDmg, totalHi: dmg + 1 + linkDmg };
+    link, linkDmg, totalLo: Math.max(1, dmg - 1) + linkDmg, totalHi: dmg + 1 + linkDmg,
+    morale, targetMorale, moraleHit, weatherHit, ranged, willShake, willRout };
 }
 
 // ---- animation queue: steps run one at a time; a step may enqueue more ----
@@ -235,11 +336,16 @@ export function update(G, dt) {
   if (step.t >= step.dur) { G.queue.shift(); if (step.done) step.done(); G.busy = G.queue.length > 0; }
 }
 
-function hurt(G, target, amount, source) {
+function hurt(G, target, amount, source, opts = {}) {
   let dmg = amount;
   if (target.shield > 0) { const absorbed = Math.min(target.shield, dmg); target.shield -= absorbed; dmg -= absorbed; }
   target.hp -= dmg; target.flash = 1;
   if (source && source.side === 'hero') G.stats.damage += dmg;
+  if (source && source.side === 'foe' && target.side === 'hero' && dmg > 0) G.focusId = target.id; // AI focus-fire memory
+  // v3: wounds shake nerve; crits and flank attacks shake it much harder.
+  if (target.hp > 0 && dmg > 0)
+    adjustMorale(G, target, -Math.round(dmg * 1.2) - (opts.crit ? 8 : 0) - (opts.flank ? 6 : 0),
+      opts.crit ? 'critical hit' : opts.flank ? 'flanked' : 'wounded');
   // v2 BOSS PHASE 2: Gorvath enrages below half HP (+3 ATK, wider slam below).
   if (target.boss && target.alive && target.hp > 0 && !target.enraged && target.hp <= target.maxhp / 2) {
     target.enraged = true; target.atk += 3; G.shake = Math.max(G.shake, 0.8);
@@ -254,6 +360,16 @@ function hurt(G, target, amount, source) {
     log(G, `${target.name} has fallen!`, '#ff9a8a');
     if (target.side === 'hero') G.stats.lost++;
     if (source && source.side === 'hero') { G.stats.kills++; gainXp(G, source, target.boss ? 60 : 25); }
+    // v3: watching a comrade fall breaks nearby nerve; the killer's side surges.
+    for (const u of G.units)
+      if (u.alive && u !== target && u.side === target.side && dist(u, target) <= 3)
+        adjustMorale(G, u, -13, `${target.name} fell`);
+    if (source && source.alive) {
+      adjustMorale(G, source, 12, 'kill');
+      for (const u of G.units)
+        if (u.alive && u !== source && u.side === source.side && dist(u, source) <= 3)
+          adjustMorale(G, u, 4);
+    }
     if (G.selected === target) G.selected = null;
   }
   return dmg;
@@ -286,7 +402,11 @@ export function doMove(G, u, node, after) {
       },
     });
   }
-  enqueue(G, { t: 0, dur: 0.01, start() { u.moved = true; if (after) after(); } });
+  enqueue(G, { t: 0, dur: 0.01, start() {
+    u.moved = true;
+    if (u.side === 'hero' && moraleState(u) === 'routing') adjustMorale(G, u, 18, 'regrouped');
+    if (after) after();
+  } });
 }
 function overwatchCheck(G, mover) {
   if (!mover.alive) return;
@@ -322,12 +442,13 @@ export function strike(G, u, t, kind = 'attack') {
       if (roll > f.hit) {
         floatText(G, t.x, t.y, 'MISS', '#aab4c8'); sfx.miss();
         log(G, `${u.name} misses ${t.name} (${f.hit}%).`);
+        adjustMorale(G, u, -3); adjustMorale(G, t, 3);
         return;
       }
       const crit = G.rng() * 100 < f.critCh;
       let dmg = f.dmg + ((G.rng() * 3) | 0) - 1 + (crit ? f.critBonus : 0);
       dmg = Math.max(1, dmg);
-      const dealt = hurt(G, t, dmg, u);
+      const dealt = hurt(G, t, dmg, u, { crit, flank: f.flank });
       sfx.hurt();
       floatText(G, t.x, t.y, (crit ? 'CRIT ' : '') + '-' + dealt, crit ? '#f0c75e' : '#ff8a7a', crit);
       burst(G, t.x, t.y, kind === 'fireball' ? ['#f0a13c', '#e5534b', '#ffd97a'] : ['#e8e2d4', '#c94f42'], kind === 'fireball' ? 30 : 12, 1.3);
@@ -336,7 +457,7 @@ export function strike(G, u, t, kind = 'attack') {
       if (f.link && t.alive && f.link.alive && !f.link.linkUsed) {
         f.link.linkUsed = true;
         if (u.side === 'hero') G.comboCount++;
-        const ld = hurt(G, t, f.linkDmg, u);
+        const ld = hurt(G, t, f.linkDmg, u, { flank: true }); // being struck from two sides terrifies
         f.link.lunge = 0.38; f.link.lungeDir = [Math.sign(t.x - f.link.x), Math.sign(t.y - f.link.y)];
         floatText(G, t.x, t.y - 0.55, '✦ LINK ' + f.link.name + ' -' + ld, '#ffd97a', true);
         burst(G, t.x, t.y, ['#ffd97a', '#fff3c4', '#7ec8f7'], 20, 1.3);
@@ -390,8 +511,9 @@ export function playerHeal(G, u, t) {
       const healed = Math.min(12, t.maxhp - t.hp);
       t.hp += healed; t.shield = 6; G.stats.healed += healed;
       floatText(G, t.x, t.y, '+' + healed + ' HP', '#a8e6a1', true);
-      floatText(G, t.x, t.y - 0.45, 'SHIELD', '#9ad1d4');
-      log(G, `${u.name} mends ${t.name} (+${healed} HP, shield).`, '#a8e6a1');
+      floatText(G, t.x, t.y - 0.45, 'SHIELD + RALLY', '#9ad1d4');
+      log(G, `${u.name} mends ${t.name} (+${healed} HP, shield, morale rallied).`, '#a8e6a1');
+      adjustMorale(G, t, 28, 'Mend rally'); // v3: the lantern steadies broken nerve
       gainXp(G, u, 12);
     },
   });
@@ -423,6 +545,12 @@ function phaseStart(G, side) {
     if (!u.alive || u.side !== side) continue;
     u.moved = false; u.acted = false; u.prevPos = null; u.shield = 0; u.linkUsed = false; u.lunge = 0;
     if (side === 'hero') { u.overwatch = false; if (u.cd > 0) u.cd--; }
+    // v3: nerve steadies when no enemy is breathing down your neck; a routing
+    // hero regroups a little each round (but still may not attack this round).
+    const pressed = G.units.some(o => o.alive && o.side !== side && dist(o, u) <= 1);
+    if (!pressed && moraleState(u) === 'shaken') adjustMorale(G, u, 6);
+    if (side === 'hero' && moraleState(u) === 'routing')
+      log(G, `🏃 ${u.name} is ROUTING: move to safety or rally with Mend — no attacks!`, '#ff9a8a');
     if (u.burn > 0) {
       u.burn--; const d = hurt(G, u, 2, null);
       floatText(G, u.x, u.y, '-' + d + ' BURN', '#f0a13c');
@@ -437,6 +565,7 @@ export function endPlayerTurn(G) {
   const m = mission(G), obj = objectiveTile(G);
   if (m.kind === 'capture' && heroes(G).some(h => h.alive && h.x === obj.x && h.y === obj.y)) {
     G.progress++;
+    for (const h of heroes(G)) if (h.alive) adjustMorale(G, h, 8, 'ford held');
     log(G, `Ford held! Capture ${G.progress}/${m.need}.`, '#f0c75e');
     floatText(G, obj.x, obj.y, 'FORD HELD ' + G.progress + '/' + m.need, '#f0c75e', true);
     if (G.progress >= m.need) return missionWon(G);
@@ -457,13 +586,20 @@ function finishEnemyPhase(G) {
   if (m.kind === 'hold') {
     const occupied = foes(G).some(f => f.alive && f.x === obj.x && f.y === obj.y);
     if (occupied) log(G, 'A raider stands on the shrine — the lantern flickers!', '#ff9a8a');
-    else { G.progress++; log(G, `Shrine held ${G.progress}/${m.need} rounds.`, '#f0c75e'); }
+    else {
+      G.progress++;
+      for (const h of heroes(G)) if (h.alive) adjustMorale(G, h, 6, 'lantern burns');
+      log(G, `Shrine held ${G.progress}/${m.need} rounds.`, '#f0c75e');
+    }
     if (G.progress >= m.need) return missionWon(G);
   }
   G.round++; G.stats.rounds++;
   G.phase = 'player';
   banner(G, 'PLAYER PHASE', 'Round ' + G.round + ' — ' + m.objective, '#7ec8f7'); sfx.turn();
   phaseStart(G, 'hero');
+  if (checkEnd(G)) return;
+  applyWeather(G); // v3: a new front may roll in
+  updateWaves(G); // v3: telegraph next wave / land this round's reinforcements
   if (checkEnd(G)) return;
   if (G.round >= 2) armCatapult(G); // siege begins once you are committed
   const first = heroes(G).find(h => h.alive && ready(h));
@@ -476,8 +612,44 @@ function aiAct(G, u) {
     log(G, `${u.name} is stunned and cannot act.`, '#9ad1d4'); wait(G, 0.4); return;
   }
   const rest = G.queue.splice(0);
-  // Shaman: mend the most wounded ally, else hex the weakest hero in reach.
+  // v3 ROUT: a broken foe abandons the fight — it flees for the east edge and
+  // leaves the battle for good (counted as routed, not slain).
+  if (moraleState(u) === 'routing') {
+    const leave = () => {
+      u.alive = false; u.routed = true; G.stats.routed++;
+      floatText(G, u.x, u.y, '🏃 ROUTED OFF!', '#ffb37a', true);
+      log(G, `🏃 ${u.name} flees the battlefield — routed, not slain!`, '#ffb37a');
+      checkEnd(G);
+    };
+    if (u.x >= W - 2) { enqueue(G, { t: 0, dur: 0.3, start: leave }); G.queue.push(...rest); return; }
+    const hs = heroes(G).filter(h => h.alive);
+    let flee = null;
+    for (const node of moveRange(G, u).values()) {
+      const nearest = hs.length ? Math.min(...hs.map(h => Math.abs(node.x - h.x) + Math.abs(node.y - h.y))) : 9;
+      let s = node.x * 2.2 + nearest * 1.4 - node.cost * 0.1;
+      if (fireAt(G, node.x, node.y)) s -= 8;
+      if (G.telegraphs.some(t => t.x === node.x && t.y === node.y)) s -= 8;
+      if (!flee || s > flee.s) flee = { node, s };
+    }
+    log(G, `🏃 ${u.name} is routing — fleeing east!`, '#ff9a8a');
+    if (flee && (flee.node.x !== u.x || flee.node.y !== u.y))
+      doMove(G, u, flee.node, () => { if (u.x >= W - 2) leave(); else adjustMorale(G, u, 5); });
+    else wait(G, 0.2);
+    G.queue.push(...rest); return;
+  }
+  // Shaman: rally broken nerve first, then mend wounds, else hex a hero.
   if (u.cls === 'shaman') {
+    const broken = foes(G).filter(f => f.alive && f !== u && f.morale < 35)
+      .sort((a, b) => a.morale - b.morale)[0];
+    if (broken && dist(u, broken) <= 3) {
+      enqueue(G, { t: 0, dur: 0.5, start() {
+        sfx.heal(); burst(G, broken.x, broken.y, ['#c9a8e6', '#ffd97a'], 18, 0.8, 1.6);
+        floatText(G, broken.x, broken.y, '✦ RALLIED', '#c9a8e6', true);
+        log(G, `${u.name} rallies ${broken.name} with ash-chant!`, '#c9a8e6');
+        adjustMorale(G, broken, 34, 'ash-chant rally');
+      } });
+      wait(G, 0.15); G.queue.push(...rest); return;
+    }
     const hurtAlly = foes(G).filter(f => f.alive && f !== u && f.hp < f.maxhp * 0.65)
       .sort((a, b) => a.hp / a.maxhp - b.hp / b.maxhp)[0];
     if (hurtAlly && dist(u, hurtAlly) <= 3) {
@@ -487,6 +659,7 @@ function aiAct(G, u) {
         hurtAlly.hp += healed; hurtAlly.shield = 4;
         floatText(G, hurtAlly.x, hurtAlly.y, '+' + healed + ' HP', '#c9a8e6', true);
         log(G, `${u.name} mends ${hurtAlly.name} (+${healed}).`, '#c9a8e6');
+        adjustMorale(G, hurtAlly, 12, 'mended');
       } });
       wait(G, 0.15); G.queue.push(...rest); return;
     }
@@ -502,23 +675,42 @@ function aiAct(G, u) {
     let score = terr.cover * 0.06 + terr.height * 1.2 - node.cost * 0.08;
     if (G.telegraphs.some(t => t.x === node.x && t.y === node.y)) score -= 9; // AI flees shell zones
     if (fireAt(G, node.x, node.y)) score -= 6; // ...and wildfire
+    if (G.spawnMarks.some(t => t.x === node.x && t.y === node.y)) score -= 1.5; // don't block the gate
+    // v3 AI: wounded/shaken foes value cover and distance far more (tactical
+    // retreat toward the shaman), ranged foes kite, everyone counts exposure —
+    // how many heroes could hit this tile next turn — before committing.
+    const frail = u.hp < u.maxhp * 0.4 || moraleState(u) === 'shaken';
+    if (frail) score += terr.cover * 0.14;
+    const shaman = foes(G).find(f => f.alive && f.cls === 'shaman' && f !== u);
+    if (frail && shaman) score -= (Math.abs(node.x - shaman.x) + Math.abs(node.y - shaman.y)) * 0.55;
+    const exposure = targets.filter(t =>
+      Math.abs(node.x - t.x) + Math.abs(node.y - t.y) <= t.move + t.rng[1]).length;
+    score -= exposure * (frail ? 1.5 : 0.55);
     let target = null, tScore = -Infinity;
     for (const t of targets) {
       if (!inRange(G, u, t, node.x, node.y)) continue;
       const f = forecast(G, { ...u, x: node.x, y: node.y }, t);
-      let s = f.dmg * f.hit / 100 + (f.dmg >= t.hp ? 14 : 0) + (t.maxhp - t.hp) * 0.12;
+      let s = f.dmg * f.hit / 100 + (f.totalHi >= t.hp ? 15 : 0) + (t.maxhp - t.hp) * 0.12;
       if (t.cls === 'cleric' || t.cls === 'mage') s += 1.5;
+      if (t.id === G.focusId) s += 4.5; // focus fire: finish what a comrade started
+      s += Math.max(0, 60 - t.morale) * 0.09; // prey on shaken heroes
+      if (f.willRout) s += 7; else if (f.willShake) s += 3.5; // break their nerve
+      if (f.link) s += 2.5; // positioning that enables a link attack
+      if (u.boss) s += targets.filter(h => Math.abs(node.x - h.x) + Math.abs(node.y - h.y) <= 1).length * 2.4; // slam clusters
       if (s > tScore) { tScore = s; target = t; }
     }
     if (target) score += 20 + tScore;
     else {
       const nearest = Math.min(...targets.map(t => Math.abs(node.x - t.x) + Math.abs(node.y - t.y)));
-      score -= nearest * 1.1;
+      score -= nearest * (frail ? 0.25 : 1.1); // frail foes don't charge in
+      if (frail) score += nearest * 0.8;
       if (m.kind !== 'boss' && node.x === obj.x && node.y === obj.y) score += 9;
       else if (m.kind !== 'boss') score -= (Math.abs(node.x - obj.x) + Math.abs(node.y - obj.y)) * 0.25;
     }
     const adjacentHeroes = targets.filter(t => Math.abs(node.x - t.x) + Math.abs(node.y - t.y) === 1).length;
     if (!u.boss) score -= Math.max(0, adjacentHeroes - 1) * 2.2;
+    if (u.rng[1] > 1 && adjacentHeroes > 0) score -= 4.5; // archers/shaman kite out of melee
+    if (u.cls === 'shaman') score -= adjacentHeroes * 3; // keep the healer alive
     if (!best || score > best.score) best = { node, target, score };
   }
   if (best.node.x !== u.x || best.node.y !== u.y) doMove(G, u, best.node);
@@ -574,6 +766,7 @@ export function applyPerk(G, perk) {
   if (perk.id === 'ward') G.mods.def += 2;
   if (perk.id === 'hawk') G.mods.hit += 10;
   if (perk.id === 'swift') G.mods.swift += 1;
+  if (perk.id === 'banner') G.mods.morale = (G.mods.morale || 0) + 25;
   persistHeroes(G);
   G.missionIdx++; G.screen = 'briefing'; sfx.level();
 }
@@ -581,6 +774,6 @@ export function saveData(G) {
   return { missionIdx: G.missionIdx, mods: G.mods, heroes: G.heroes, stats: G.stats, permadeath: G.permadeath };
 }
 export function loadData(G, d) {
-  G.missionIdx = d.missionIdx || 0; G.mods = d.mods; G.heroes = d.heroes;
+  G.missionIdx = d.missionIdx || 0; G.mods = { hp: 0, atk: 0, move: 0, def: 0, hit: 0, swift: 0, morale: 0, ...d.mods }; G.heroes = d.heroes;
   G.stats = d.stats; G.permadeath = !!d.permadeath; G.screen = 'briefing';
 }

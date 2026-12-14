@@ -26,7 +26,7 @@ export const CLASSES = {
     abilityDesc: 'AoE blast r1, sets Burning (CD 3).', cd: 3 },
   cleric: { name: 'Cleric', title: 'Lantern Keeper', hp: 24, move: 4, atk: 5, def: 2, rng: [1, 2], spd: 6,
     color: '#e6ddc8', trim: '#d8b45a', skin: '#8a5a44', weapon: 'mace', ability: 'Mend',
-    abilityDesc: 'Heal ally 12 HP + Shield (CD 2).', cd: 2 },
+    abilityDesc: 'Heal 12 HP + Shield + rally morale (CD 2).', cd: 2 },
   rogue: { name: 'Rogue', title: 'Knife in the Ash', hp: 24, move: 6, atk: 8, def: 1, rng: [1, 1], spd: 10,
     color: '#5a4a7a', trim: '#9ad1d4', skin: '#d99e73', weapon: 'daggers', ability: 'Backstab',
     abilityDesc: 'Flanking hits crit for +6 damage.', cd: 0 },
@@ -45,14 +45,28 @@ export const ENEMIES = {
   boss: { name: 'GORVATH, Ford-Breaker', hp: 58, move: 3, atk: 13, def: 4, rng: [1, 1], spd: 4, color: '#8a2e2e', trim: '#1c1c22', skin: '#c98a5e', weapon: 'club', boss: true },
 };
 
+// v3 WEATHER FRONTS: a new front rolls in every two rounds and changes the
+// maths of every shot — ash rain douses wildfire but ruins archery, an ember
+// gale fans the flames and throws arrows wide, clear dusk steadies everyone.
+export const WEATHERS = [
+  { id: 'clear', name: 'Clear Dusk', icon: '☀', rangedHit: 0, allHit: 5, fireDmg: 3,
+    desc: 'Clear dusk: +5% hit for everyone.' },
+  { id: 'rain', name: 'Ash Rain', icon: '🌧', rangedHit: -15, allHit: 0, fireDmg: 0,
+    desc: 'Ash rain: wildfire is doused, ranged attacks −15% hit.' },
+  { id: 'gale', name: 'Ember Gale', icon: '🌪', rangedHit: -10, allHit: 0, fireDmg: 4,
+    desc: 'Ember gale: ranged −10% hit, wildfire burns hotter (4) and always spreads.' },
+];
+export const weatherForRound = (round) => WEATHERS[Math.floor((round - 1) / 2) % WEATHERS.length];
+
 export const MISSIONS = [
   {
     id: 1, name: 'Mission I — Hold the Ashen Ford',
     brief: 'Ashen raiders are crossing the river to burn the mill villages. Seize the ford ' +
       'crossing (gold tile) and hold it: end two rounds with a hero standing on it. ' +
-      'Forest gives cover; high ground extends archer range. Park an ally beside your ' +
-      'target for a ✦ LINK ATTACK — and from round 2, dodge the ⚠ catapult telegraphs!',
+      'Park an ally beside your target for a ✦ LINK ATTACK, break enemy 💔 MORALE until ' +
+      'they ROUT, and watch the east bank: 🚩 reinforcements are telegraphed a round ahead!',
     objective: 'Seize & hold the ford (2 rounds)', kind: 'capture', need: 2,
+    waves: [{ round: 4, foes: [['raider', 11, 3], ['hexer', 11, 6]] }],
     map: [
       '....f..w..h.', '.f....fw.f..', '...h..w...f.', '..f...w.h...', '.....bOb....',
       '.h...fw...f.', '....f.w..h..', '.f....w.f...', '...h..w....f',
@@ -63,8 +77,11 @@ export const MISSIONS = [
   {
     id: 2, name: 'Mission II — The Lantern Shrine',
     brief: 'The shrine lantern must burn until dawn. Survive 5 rounds and never let a raider ' +
-      'end a round on the shrine. Odile\'s Mend keeps the line alive — the pines are your armour.',
+      'end a round on the shrine. Weather fronts roll in every two rounds — 🌧 ash rain ' +
+      'douses wildfire, 🌪 ember gales fan it — and 🚩 reinforcements arrive telegraphed.',
     objective: 'Defend the shrine for 5 rounds', kind: 'hold', need: 5,
+    waves: [{ round: 3, foes: [['raider', 11, 0], ['raider', 0, 0]] },
+      { round: 5, foes: [['brute', 11, 8], ['hexer', 0, 8]] }],
     map: [
       'f...h...h..f', '..f.....f...', '.h..f.f..h..', '....rrr.....', '..f..rOr..f.',
       '.....r......', '.h..f.f..h..', '..f.....f...', 'f...h...h..f',
@@ -75,9 +92,10 @@ export const MISSIONS = [
   {
     id: 3, name: 'Mission III — Gorvath, Ford-Breaker',
     brief: 'Gorvath himself has come to smash the crossing. Bring him down. His slam shakes ' +
-      'every hero beside him, and below half HP he ENRAGES (Phase 2: +3 ATK, harder slam) — ' +
-      'spread out, link-attack him, and let Sable\'s wildfire do the slow work.',
+      'every hero beside him, below half HP he ENRAGES (Phase 2: +3 ATK, harder slam), and ' +
+      'his warband keeps arriving. Rout his raiders, link-attack him, finish it fast!',
     objective: 'Defeat Gorvath, the Ford-Breaker', kind: 'boss', need: 1,
+    waves: [{ round: 4, foes: [['raider', 11, 6], ['hexer', 11, 7]] }],
     map: [
       '..f..h...f..', '.h.......h..', '...f.r.r.f..', '..f.......f.', '.h...sOs..h.',
       '..f.......f.', '...f.r.r.f..', '.h.......h..', '..f..h...f..',
@@ -94,4 +112,5 @@ export const PERKS = [
   { id: 'ward', name: 'Lantern Ward', desc: 'Every hero +2 defence.' },
   { id: 'hawk', name: 'Hawk Eyes', desc: '+10% hit chance for the whole squad.' },
   { id: 'swift', name: 'Swift Hands', desc: 'Ability cooldowns recharge 1 faster.' },
+  { id: 'banner', name: 'War Banner', desc: 'Squad starts INSPIRED: +25 morale every mission.' },
 ];

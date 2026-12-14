@@ -3,7 +3,7 @@ import { pickTile } from './render.js';
 import {
   select, doMove, playerAttack, playerHeal, playerOverwatch, undoMove, endPlayerTurn,
   newCampaign, startMission, applyPerk, loadData, saveData, moveRange, inRange,
-  heroes, unitAt, log, ready,
+  heroes, unitAt, log, ready, moraleState,
 } from './world.js';
 import { CLASSES } from './config.js';
 import { dist, key } from './random.js';
@@ -35,6 +35,7 @@ export function attachInput(canvas, G, view) {
   function useAbility() {
     const u = G.selected;
     if (!u || u.side !== 'hero' || u.acted || u.cd > 0 || G.phase !== 'player' || G.busy) return;
+    if (moraleState(u) === 'routing') { log(G, `🏃 ${u.name} is ROUTING — move to regroup, or rally with Odile's Mend!`, '#ff9a8a'); sfx.click(); return; }
     if (u.cls === 'archer') { playerOverwatch(G, u); return; }
     if (u.cls === 'rogue') { log(G, 'Backstab is passive: flank an enemy for huge crits.', '#9ad1d4'); sfx.click(); return; }
     G.abilityMode = !G.abilityMode; G.preview = null; sfx.click();
@@ -85,6 +86,9 @@ export function attachInput(canvas, G, view) {
         if (u.cls === 'cleric' && clicked.side === 'hero' && dist(u, clicked) <= 2)
           { G.preview = { attacker: u, target: clicked, kind: 'heal' }; return; }
         log(G, 'Invalid target for ' + CLASSES[u.cls].ability + '.', '#ff9a8a'); return;
+      }
+      if (clicked.side === 'foe' && !u.acted && moraleState(u) === 'routing') {
+        log(G, `🏃 ${u.name} is ROUTING and cannot attack — move to regroup!`, '#ff9a8a'); return;
       }
       if (clicked.side === 'foe' && !u.acted && inRange(G, u, clicked)) {
         G.preview = { attacker: u, target: clicked, kind: 'attack' }; sfx.click(); return;

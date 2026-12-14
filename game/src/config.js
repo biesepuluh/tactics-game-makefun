@@ -50,7 +50,8 @@ export const MISSIONS = [
     id: 1, name: 'Mission I — Hold the Ashen Ford',
     brief: 'Ashen raiders are crossing the river to burn the mill villages. Seize the ford ' +
       'crossing (gold tile) and hold it: end two rounds with a hero standing on it. ' +
-      'Forest gives cover; high ground extends archer range.',
+      'Forest gives cover; high ground extends archer range. Park an ally beside your ' +
+      'target for a ✦ LINK ATTACK — and from round 2, dodge the ⚠ catapult telegraphs!',
     objective: 'Seize & hold the ford (2 rounds)', kind: 'capture', need: 2,
     map: [
       '....f..w..h.', '.f....fw.f..', '...h..w...f.', '..f...w.h...', '.....bOb....',
@@ -74,7 +75,8 @@ export const MISSIONS = [
   {
     id: 3, name: 'Mission III — Gorvath, Ford-Breaker',
     brief: 'Gorvath himself has come to smash the crossing. Bring him down. His slam shakes ' +
-      'every hero beside him — spread out, flank him, and let Sable\'s fire do the slow work.',
+      'every hero beside him, and below half HP he ENRAGES (Phase 2: +3 ATK, harder slam) — ' +
+      'spread out, link-attack him, and let Sable\'s wildfire do the slow work.',
     objective: 'Defeat Gorvath, the Ford-Breaker', kind: 'boss', need: 1,
     map: [
       '..f..h...f..', '.h.......h..', '...f.r.r.f..', '..f.......f.', '.h...sOs..h.',

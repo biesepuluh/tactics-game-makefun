@@ -12,6 +12,7 @@ export function createGame(seed) {
     log: [], parts: [], texts: [], projs: [], queue: [], busy: false, shake: 0,
     banner: null, buttons: [], permadeath: false, help: false, paused: false,
     progress: 0, perkChoices: [], time: 0, frozen: false, hoverBtn: null,
+    fires: [], telegraphs: [], comboCount: 0, // v2: wildfire tiles, catapult warning zones, link attacks landed
     mods: { hp: 0, atk: 0, move: 0, def: 0, hit: 0, swift: 0 },
     heroes: {}, stats: { rounds: 0, damage: 0, kills: 0, lost: 0, healed: 0 },
     lastResult: null,
@@ -58,7 +59,8 @@ function makeUnit(G, side, clsKey, name, x, y) {
     rng: base.rng, spd: base.spd, color: base.color, trim: base.trim, skin: base.skin,
     weapon: base.weapon, boss: !!base.boss, ability: base.ability, cdMax: base.cd || 0,
     hp: 0, alive: true, moved: false, acted: false, cd: 0, overwatch: false,
-    burn: 0, stun: 0, shield: 0, face: side === 'hero' ? 1 : -1, level: lvl,
+    burn: 0, stun: 0, shield: 0, linkUsed: false, enraged: false,
+    face: side === 'hero' ? 1 : -1, level: lvl,
     xp: saved ? saved.xp : 0, bob: G.rng() * 6.28, flash: 0, lunge: 0, lungeDir: [0, 0], prevPos: null,
   };
   u.hp = saved && saved.hp != null ? clamp(saved.hp, 1, u.maxhp) : u.maxhp;
@@ -75,6 +77,7 @@ export function startMission(G, idx) {
   G.missionIdx = idx; G.round = 1; G.phase = 'player'; G.progress = 0;
   G.units = []; G.selected = null; G.preview = null; G.queue = []; G.busy = false;
   G.parts = []; G.texts = []; G.projs = []; G.log = []; G.abilityMode = false;
+  G.fires = []; G.telegraphs = []; G.comboCount = 0;
   const m = mission(G);
   SQUAD.forEach((s, i) => {
     if (G.heroes[s.cls] && G.heroes[s.cls].dead) return;
@@ -106,7 +109,7 @@ export function moveRange(G, u) {
       const t = terrain(G, nx, ny); if (t.blocked) continue;
       const occ = unitAt(G, nx, ny);
       if (occ && occ.side !== u.side) continue;
-      const cost = cur.cost + t.cost;
+      const cost = cur.cost + t.cost + (fireAt(G, nx, ny) ? 2 : 0); // crossing wildfire is slow and risky
       if (cost > u.move) continue;
       const k = key(nx, ny), old = out.get(k);
       if (!old || cost < old.cost) {
@@ -129,6 +132,67 @@ export function flanked(G, atk, def) {
   return G.units.some(u => u.alive && u !== atk && u.side === atk.side &&
     Math.abs(u.x - def.x) + Math.abs(u.y - def.y) === 1);
 }
+// v2 LINK ATTACK: an ally standing beside the target who has not linked yet
+// this round joins the strike for bonus damage — positioning pays twice.
+export function linkAlly(G, atk, def) {
+  return G.units.find(u => u.alive && u.id !== atk.id && u.side === atk.side && !u.linkUsed &&
+    Math.abs(u.x - def.x) + Math.abs(u.y - def.y) === 1) || null;
+}
+// v2 WILDFIRE: burning ground tiles (from fireballs and catapult shells).
+export const fireAt = (G, x, y) => G.fires.find(f => f.x === x && f.y === y) || null;
+export function ignite(G, x, y) {
+  if (x < 0 || y < 0 || x >= W || y >= H || terrain(G, x, y).blocked) return;
+  const old = fireAt(G, x, y);
+  if (old) old.turns = 2; else G.fires.push({ x, y, turns: 2 });
+}
+function tickWildfire(G) { // once per round, at player-phase start: burn, spread, die down
+  if (!G.fires.length) return;
+  const spread = [];
+  for (const f of G.fires) {
+    const u = unitAt(G, f.x, f.y);
+    if (u) {
+      const d = hurt(G, u, 3, null);
+      floatText(G, u.x, u.y, '-' + d + ' WILDFIRE', '#f0a13c');
+      log(G, `${u.name} stands in wildfire (-${d})!`, '#ffb37a');
+    }
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+      if (tileChar(G, f.x + dx, f.y + dy) === 'f' && G.rng() < 0.6) spread.push([f.x + dx, f.y + dy]);
+    f.turns--;
+  }
+  G.fires = G.fires.filter(f => f.turns > 0);
+  for (const [x, y] of spread) ignite(G, x, y);
+  if (spread.length) log(G, '🔥 Wildfire spreads through the ember pines!', '#f0a13c');
+}
+// v2 SIEGE CATAPULT: from round 2 the Ashen Court shells a telegraphed cross
+// of tiles around your most clustered hero. Red ⚠ tiles = move off them or
+// take 6 damage (both sides!) when you end your turn; shells ignite wildfire.
+export function armCatapult(G) {
+  const hs = heroes(G).filter(h => h.alive);
+  if (!hs.length) return;
+  const center = hs.slice().sort((a, b) =>
+    hs.filter(h => dist(h, b) <= 1).length - hs.filter(h => dist(h, a) <= 1).length)[0];
+  G.telegraphs = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]
+    .map(([dx, dy]) => ({ x: center.x + dx, y: center.y + dy }))
+    .filter(t => t.x >= 0 && t.y >= 0 && t.x < W && t.y < H && !terrain(G, t.x, t.y).blocked);
+  log(G, '⚠ SIEGE CATAPULT: red tiles are shelled at end of your turn — move!', '#ff8a7a');
+  floatText(G, center.x, center.y, '⚠ CATAPULT!', '#ff8a7a', true);
+}
+function resolveCatapult(G) {
+  if (!G.telegraphs.length) return;
+  const zones = G.telegraphs; G.telegraphs = [];
+  G.shake = 0.9; sfx.fire();
+  for (const t of zones) {
+    burst(G, t.x, t.y, ['#f0a13c', '#e5534b', '#8a7355'], 18, 1.5);
+    ignite(G, t.x, t.y);
+    const u = unitAt(G, t.x, t.y);
+    if (u) {
+      const d = hurt(G, u, 6, null);
+      floatText(G, u.x, u.y, '-' + d + ' CATAPULT', '#ff8a7a', true);
+      log(G, `Catapult shell hits ${u.name} for ${d}!`, '#ff9a8a');
+    }
+  }
+  log(G, '⚠ Catapult shells land — the ground catches fire!', '#ffb37a');
+}
 export function forecast(G, u, t, kind = 'attack') {
   const cover = terrain(G, t.x, t.y).cover;
   const heightAdv = terrain(G, u.x, u.y).height - terrain(G, t.x, t.y).height;
@@ -141,7 +205,10 @@ export function forecast(G, u, t, kind = 'attack') {
   if (kind === 'fireball') dmg = Math.max(2, u.atk + 2 - Math.floor(t.def / 2));
   const critCh = u.cls === 'rogue' && flank ? 65 : 10;
   const critBonus = u.cls === 'rogue' && flank ? 6 : 4;
-  return { hit, dmg, dmgLo: Math.max(1, dmg - 1), dmgHi: dmg + 1, cover, heightAdv, flank, critCh, critBonus };
+  const link = kind === 'attack' ? linkAlly(G, u, t) : null;
+  const linkDmg = link ? Math.max(2, Math.ceil((link.atk - t.def) / 2) + 2) : 0;
+  return { hit, dmg, dmgLo: Math.max(1, dmg - 1), dmgHi: dmg + 1, cover, heightAdv, flank, critCh, critBonus,
+    link, linkDmg, totalLo: Math.max(1, dmg - 1) + linkDmg, totalHi: dmg + 1 + linkDmg };
 }
 
 // ---- animation queue: steps run one at a time; a step may enqueue more ----
@@ -173,6 +240,13 @@ function hurt(G, target, amount, source) {
   if (target.shield > 0) { const absorbed = Math.min(target.shield, dmg); target.shield -= absorbed; dmg -= absorbed; }
   target.hp -= dmg; target.flash = 1;
   if (source && source.side === 'hero') G.stats.damage += dmg;
+  // v2 BOSS PHASE 2: Gorvath enrages below half HP (+3 ATK, wider slam below).
+  if (target.boss && target.alive && target.hp > 0 && !target.enraged && target.hp <= target.maxhp / 2) {
+    target.enraged = true; target.atk += 3; G.shake = Math.max(G.shake, 0.8);
+    floatText(G, target.x, target.y, '💢 GORVATH ENRAGED!', '#ff6b5e', true);
+    burst(G, target.x, target.y, ['#e5534b', '#f0a13c', '#ffd97a'], 34, 1.7);
+    log(G, '💢 GORVATH ENRAGES — Phase 2! +3 ATK, slam hits harder!', '#ff8a7a');
+  }
   if (target.hp <= 0 && target.alive) {
     target.hp = 0; target.alive = false; sfx.die();
     burst(G, target.x, target.y, ['#e8e2d4', target.color, '#f0a13c'], 22, 1.4);
@@ -258,8 +332,23 @@ export function strike(G, u, t, kind = 'attack') {
       floatText(G, t.x, t.y, (crit ? 'CRIT ' : '') + '-' + dealt, crit ? '#f0c75e' : '#ff8a7a', crit);
       burst(G, t.x, t.y, kind === 'fireball' ? ['#f0a13c', '#e5534b', '#ffd97a'] : ['#e8e2d4', '#c94f42'], kind === 'fireball' ? 30 : 12, 1.3);
       log(G, `${u.name} hits ${t.name} for ${dealt}${crit ? ' (crit!)' : ''}${f.flank ? ' [flank]' : ''}.`);
+      // v2 LINK ATTACK lands right after the main hit.
+      if (f.link && t.alive && f.link.alive && !f.link.linkUsed) {
+        f.link.linkUsed = true;
+        if (u.side === 'hero') G.comboCount++;
+        const ld = hurt(G, t, f.linkDmg, u);
+        f.link.lunge = 0.38; f.link.lungeDir = [Math.sign(t.x - f.link.x), Math.sign(t.y - f.link.y)];
+        floatText(G, t.x, t.y - 0.55, '✦ LINK ' + f.link.name + ' -' + ld, '#ffd97a', true);
+        burst(G, t.x, t.y, ['#ffd97a', '#fff3c4', '#7ec8f7'], 20, 1.3);
+        G.shake = Math.max(G.shake, 0.35);
+        log(G, `✦ LINK ATTACK! ${f.link.name} joins ${u.name} for +${ld} damage!`, '#ffd97a');
+      }
       if (kind === 'fireball') {
         G.shake = 0.7;
+        ignite(G, t.x, t.y); // v2: the blast sets the ground itself ablaze
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+          if (tileChar(G, t.x + dx, t.y + dy) === 'f') ignite(G, t.x + dx, t.y + dy);
+        log(G, '🔥 Wildfire ignites where the fireball landed!', '#f0a13c');
         if (t.alive) { t.burn = 2; floatText(G, t.x, t.y - 0.4, 'BURNING', '#f0a13c'); }
         for (const o of G.units) {
           if (o.alive && o !== t && o.side !== u.side && dist(o, t) <= 1) {
@@ -277,7 +366,8 @@ export function strike(G, u, t, kind = 'attack') {
       if (u.boss) { // Gorvath's slam shakes adjacent heroes
         G.shake = Math.max(G.shake, 0.5);
         for (const o of heroes(G)) if (o.alive && o !== t && dist(o, u) <= 1) {
-          const d2 = hurt(G, o, 4, u); floatText(G, o.x, o.y, '-' + d2 + ' SLAM', '#ffb37a');
+          const d2 = hurt(G, o, u.enraged ? 7 : 4, u);
+          floatText(G, o.x, o.y, '-' + d2 + (u.enraged ? ' ENRAGED SLAM' : ' SLAM'), '#ffb37a');
         }
       }
       checkEnd(G);
@@ -328,9 +418,10 @@ function afterHeroAction(G, u) {
 
 // ---- phases, AI, mission end ----
 function phaseStart(G, side) {
+  if (side === 'hero') tickWildfire(G);
   for (const u of G.units) {
     if (!u.alive || u.side !== side) continue;
-    u.moved = false; u.acted = false; u.prevPos = null; u.shield = 0;
+    u.moved = false; u.acted = false; u.prevPos = null; u.shield = 0; u.linkUsed = false; u.lunge = 0;
     if (side === 'hero') { u.overwatch = false; if (u.cd > 0) u.cd--; }
     if (u.burn > 0) {
       u.burn--; const d = hurt(G, u, 2, null);
@@ -350,6 +441,8 @@ export function endPlayerTurn(G) {
     floatText(G, obj.x, obj.y, 'FORD HELD ' + G.progress + '/' + m.need, '#f0c75e', true);
     if (G.progress >= m.need) return missionWon(G);
   }
+  resolveCatapult(G); // telegraphed shells land as your turn ends
+  if (checkEnd(G)) return;
   G.phase = 'enemy';
   banner(G, 'ENEMY PHASE', 'The Ashen Court moves…', '#ff8a7a'); sfx.enemyTurn();
   phaseStart(G, 'foe');
@@ -372,6 +465,7 @@ function finishEnemyPhase(G) {
   banner(G, 'PLAYER PHASE', 'Round ' + G.round + ' — ' + m.objective, '#7ec8f7'); sfx.turn();
   phaseStart(G, 'hero');
   if (checkEnd(G)) return;
+  if (G.round >= 2) armCatapult(G); // siege begins once you are committed
   const first = heroes(G).find(h => h.alive && ready(h));
   if (first) G.selected = first;
 }
@@ -406,6 +500,8 @@ function aiAct(G, u) {
   for (const node of range.values()) {
     const terr = terrain(G, node.x, node.y);
     let score = terr.cover * 0.06 + terr.height * 1.2 - node.cost * 0.08;
+    if (G.telegraphs.some(t => t.x === node.x && t.y === node.y)) score -= 9; // AI flees shell zones
+    if (fireAt(G, node.x, node.y)) score -= 6; // ...and wildfire
     let target = null, tScore = -Infinity;
     for (const t of targets) {
       if (!inRange(G, u, t, node.x, node.y)) continue;

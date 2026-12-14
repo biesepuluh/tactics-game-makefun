@@ -47,6 +47,39 @@ Three new systems, all visible in the cover screenshot (`?shot=battle`):
 - Cover restaged: link forecast vs the Brute, catapult cross on Odile,
   wildfire in the pines, arrow + fireball mid-flight, hazard log lines.
 
+## v3 update (14 Dec 2026)
+
+Three new systems plus a smarter AI, all visible in the cover screenshot
+(`?shot=battle`, restaged as the final blow against Gorvath):
+
+- **💜 Morale & Rout** — per-unit morale 0–100 with a violet bar under every
+  HP bar. Wounds/crits/flanks/link hits/shelling/wildfire/ally deaths break
+  nerve; kills, Mend (+28 rally), shaman ash-chant, objective holds and
+  quiet rounds restore it. ⭐ INSPIRED ≥75 (+10% hit, +1 dmg), 💔 SHAKEN <35
+  (−15% hit, −1 dmg), 🏃 ROUTING ≤15 (cannot attack; foes flee east and
+  leave the battle counted as routed, heroes move-only to regroup). Boss
+  morale floors at 40. Forecast predicts shake/rout before you commit.
+- **🌪 Weather fronts** — rotate every two rounds: ☀ Clear Dusk (+5% hit),
+  🌧 Ash Rain (douses wildfire, ranged −15%, fireball −2, no ignition),
+  🌪 Ember Gale (ranged −10%, wildfire 4/round and always spreads). Drawn
+  on the board (rain streaks / ember streaks), banner + HUD chip + forecast
+  modifier line.
+- **🚩 Reinforcement waves** — per-mission waves telegraphed one round ahead
+  with purple 🚩 gates; arrivals spawn INSPIRED (morale 82) at player-phase
+  start so the player can react. HUD chip + banner + log.
+- **AI v3** — focus-fire memory (finish the hero a comrade hurt), prey on
+  shaken heroes and value rout/shake outcomes, set up link attacks, boss
+  hunts clusters for slam, ranged kiting, exposure counting (heroes who
+  could hit the tile next turn), wounded/shaken retreat toward cover and
+  the shaman, shaman rallies broken allies before healing, routers flee.
+- Cover restaged: enraged Gorvath at 15/58 HP flanked by Bram; INSPIRED
+  Fenn forecast 98% · 8–10 (crit 65%) · ✦ LINK +6 · TOTAL 14–16 — LETHAL;
+  routing raider, shaken burning brute, gale wildfire, catapult cross on
+  Odile, reinforcement gates, arrow + fireball mid-flight.
+- War Banner perk (+25 starting morale); victory stats add routed + links;
+  unit cards and forecast panel show morale state; help/menu/briefings
+  rewritten for the new systems.
+
 ## Design decisions
 
 - Isometric over top-down: reads as "tactics game" instantly in the cover
@@ -61,8 +94,11 @@ Three new systems, all visible in the cover screenshot (`?shot=battle`):
 ## Verification
 
 - `node --check` passes for every `game/src/*.js`; no `http` references in `game/`.
-- Headless simulation: AI phases run to completion, idle heroes are wiped in
-  ~6 rounds (AI moves, flanks, focuses weak targets, game-over triggers).
+- Headless simulation: AI phases run to completion, idle heroes are wiped
+  (AI moves, flanks, focuses weak targets, game-over triggers). v3 checks:
+  weather cycle, inspired/shaken forecast modifiers, rout prediction,
+  routing foe flees off-board and is counted, boss never routs, ash rain
+  blocks ignition, reinforcement gates telegraph then spawn on schedule.
 - All four `?shot=` scenes rendered headless at 1280×720 and visually
   inspected; layout fixes applied (turn-order strip overlap, banner height,
   briefing overlay contrast). JPEGs compressed well under the 262144-byte cap.

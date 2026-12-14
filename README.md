@@ -8,7 +8,9 @@ A turn-based tactics campaign in the browser: five heroes, an isometric
 battlefield, and three missions against the Ashen Court raiders. Seize the
 river ford, defend the lantern shrine through the night, then bring down
 Gorvath, the Ford-Breaker. Every number is on the table — hit chances,
-damage ranges, cover and flanking modifiers — before you commit to a strike.
+damage ranges, cover, flanking, **morale** and **weather** modifiers — before
+you commit to a strike. Break the warband's nerve and they rout off the
+field; ignore the telegraphed reinforcement gates and fresh troops bury you.
 
 Built for the make.fun bounty
 [Make the best turn-based tactics game](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600).
@@ -44,13 +46,33 @@ node serve.ts   # then open http://localhost:8080
   3/round, slows movement, and spreads through ember pines. Enemy AI flees
   shell zones and flames. Gorvath **enrages below 50% HP** (Phase 2: +3 ATK,
   harder slam).
+- **💜 Morale & Rout (v3):** every unit has a violet morale bar. Wounds,
+  crits, flanks, shelling and watching comrades fall break nerve; kills,
+  Mend and holding the objective restore it. **⭐ INSPIRED** (≥75) +10% hit
+  and +1 damage, **💔 SHAKEN** (<35) −15% hit and −1 damage, **🏃 ROUTING**
+  (≤15) cannot attack at all — enemy routers flee east and leave the battle
+  for good (counted separately from kills), routing heroes may only move to
+  regroup. The forecast even warns *"this strike should ROUT the target!"*
+  Gorvath can be shaken, never routed. The ash shaman rallies broken allies.
+- **🌪 Weather fronts (v3):** a new front rolls in every two rounds —
+  **☀ Clear Dusk** +5% hit for everyone, **🌧 Ash Rain** douses wildfire and
+  ruins archery (ranged −15%, fireballs weaker, nothing ignites), **🌪 Ember
+  Gale** ranged −10% while wildfire burns hotter (4/round) and always
+  spreads. Rain and ember streaks are drawn on the board; the forecast shows
+  the exact modifier.
+- **🚩 Reinforcement waves (v3):** every mission has telegraphed waves —
+  purple 🚩 gates mark where fresh enemies enter **next round**, and they
+  arrive INSPIRED. Finish the objective (or the boss) before they settle.
 - **Abilities (Q):** Knight *Shield Bash* (stun), Archer *Overwatch* (shoots
   the first enemy that moves in range), Pyromancer *Fireball* (area blast
-  that sets targets Burning), Cleric *Mend* (heal + shield), Rogue
-  *Backstab* (passive crits). Cooldowns tick down each round.
+  that sets targets Burning), Cleric *Mend* (heal + shield + morale rally),
+  Rogue *Backstab* (passive crits). Cooldowns tick down each round.
 - **Enemy phase:** raiders, hex archers, brutes and an ash shaman (who heals
-  her allies) hunt your weakest heroes, use cover and high ground, and go for
-  the objective. Gorvath's slam shakes every hero standing beside him.
+  and rallies her allies) **focus fire** on the hero a comrade already hurt,
+  prey on shaken heroes to rout them, set up their own link attacks, kite
+  out of melee, count how many heroes could hit a tile before committing,
+  and wounded/shaken foes retreat toward cover and their shaman. Gorvath
+  hunts clustered heroes for his slam.
 - **Campaign:** heroes earn XP, level up, rest between missions and choose one
   of three perks. Optional **permadeath** (menu toggle): fallen heroes never
   return. Progress auto-saves in the browser (Continue Campaign).
@@ -89,19 +111,26 @@ node serve.ts   # then open http://localhost:8080
   particles, screen shake
 - ✦ Link attacks, ⚠ telegraphed siege-catapult zones, 🔥 spreading wildfire
   terrain, and a boss Phase 2 enrage
-- Enemy AI that scores every reachable tile for damage, kills, cover,
-  height and objective pressure — and flees catapult zones and wildfire
-- XP / level-ups, between-mission perk draft, permadeath toggle, save/continue
+- 💜 Morale & rout, 🌪 rotating weather fronts (clear / ash rain / ember
+  gale), and 🚩 telegraphed reinforcement waves that arrive inspired
+- Enemy AI that scores every reachable tile for damage, kills, routs, cover,
+  height, exposure and objective pressure — focus fire, kiting, tactical
+  retreats, shaman rallies, and fleeing catapult zones and wildfire
+- XP / level-ups, between-mission perk draft (incl. War Banner morale),
+  permadeath toggle, save/continue
 - Procedural WebAudio sound effects (no audio files), seeded RNG
   (`?seed=N`), screenshot scenes (`?shot=battle|campaign|enemy|victory`)
 
 ## Screenshots
 
-- `screenshots/01-battle.jpg` — holding the ford: ✦ link-attack forecast,
-  ⚠ catapult telegraph, 🔥 wildfire
+- `screenshots/01-battle.jpg` — THE FINAL BLOW: INSPIRED Fenn's lethal
+  ✦ link forecast (98% · crit 65% · TOTAL 14–16) on enraged Gorvath at 15 HP,
+  🏃 routing raider, 💔 shaken brute, 🌪 ember-gale wildfire, ⚠ catapult
+  cross, 🚩 reinforcement gates
 - `screenshots/02-campaign.jpg` — campaign map and mission briefing
-- `screenshots/03-enemy.jpg` — enemy phase: 💢 enraged Gorvath (Phase 2) slams the line
-- `screenshots/04-victory.jpg` — victory screen with campaign statistics
+- `screenshots/03-enemy.jpg` — enemy phase in 🌧 ash rain: 💢 enraged Gorvath
+  slams the line while a raider routs and reinforcements approach
+- `screenshots/04-victory.jpg` — victory screen: slain, routed and link stats
 
 ## Layout
 

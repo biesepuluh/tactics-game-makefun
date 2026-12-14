@@ -3,9 +3,14 @@
 // Five heroes of different classes hold a 12x9 isometric grid against waves of enemies,
 // where cover, height advantage and flanking all change the odds of every strike, allies
 // beside a target join in with link attacks, a siege catapult telegraphs shell zones you
-// must dodge, wildfire spreads through the pines, the boss enrages at half HP, the enemy
-// AI pressures whoever you leave exposed, a three-mission campaign carries the squad from
-// the ford to a final stand, and optional permadeath makes a fallen hero stay fallen.
+// must dodge, wildfire spreads through the pines, and the boss enrages at half HP. Every
+// unit also has morale: wounds, crits and shelling shake nerve until units rout off the
+// field, while kills and rallies inspire them. Weather fronts rotate every two rounds
+// (clear dusk, ash rain that douses fire and ruins archery, ember gales that fan wildfire),
+// reinforcement waves arrive through telegraphed gates, and the enemy AI focus-fires the
+// wounded, preys on shaken heroes, kites, retreats and rallies its own broken troops.
+// A three-mission campaign carries the squad from the ford to a final stand, and optional
+// permadeath makes a fallen hero stay fallen.
 // This file (Node 22, standard library only) is the hand-in step: it copies game/ and
 // screenshots/ beside it to /output and writes /output/dossier.json for the judge,
 // using the vendored make.fun library.
